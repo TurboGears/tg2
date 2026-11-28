@@ -155,6 +155,10 @@ class Request(WebObRequest):
         try:
             bpath = str(self.path_info).encode(self.url_encoding)
         except UnicodeDecodeError:
+            # PATH_INFO bytes are not valid url_encoding (e.g. /%C0, an overlong
+            # UTF-8 sequence). environ["PATH_INFO"] is latin-1-packed per PEP 3333,
+            # so encoding it latin-1 recovers the raw request bytes; dispatch then
+            # 404s on the unmatched segment instead of crashing with a 500.
             bpath = self.environ["PATH_INFO"].encode("latin-1")
         return urllib.parse.quote(bpath, PATH_SAFE)
 
