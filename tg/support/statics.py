@@ -1,10 +1,10 @@
 import mimetypes
 from datetime import datetime
 from email.utils import mktime_tz, parsedate_tz
+from functools import lru_cache
 from os.path import getmtime, getsize, isfile, join, normcase, normpath
 from time import gmtime, time
 
-from repoze.lru import LRUCache
 from webob.exc import HTTPBadRequest, HTTPForbidden, HTTPNotFound
 
 _BLOCK_SIZE = 4096 * 64  # 256K
@@ -162,20 +162,18 @@ class StaticsMiddleware(object):
         self.app = app
         self.cache_max_age = cache_max_age
         self.doc_root = self._adapt_path(root_dir)
-        self.paths_cache = LRUCache(1024)
+        self._resolve_path = lru_cache(maxsize=1024)(self._resolve)
+
+    def _resolve(self, full_path):
+        return self._adapt_path(join(self.doc_root, *full_path.split("/")))
 
     def __call__(self, environ, start_response):
         full_path = environ["PATH_INFO"]
-        filepath = self.paths_cache.get(full_path)
-
-        if filepath is None:
-            path = full_path.split("/")
-            if INVALID_PATH_PARTS(path):
-                return HTTPNotFound("Out of bounds: %s" % environ["PATH_INFO"])(
-                    environ, start_response
-                )
-            filepath = self._adapt_path(join(self.doc_root, *path))
-            self.paths_cache.put(full_path, filepath)
+        if INVALID_PATH_PARTS(full_path.split("/")):
+            return HTTPNotFound("Out of bounds: %s" % full_path)(
+                environ, start_response
+            )
+        filepath = self._resolve_path(full_path)
 
         if isfile(filepath):
             return FileServeApp(filepath, self.cache_max_age)(environ, start_response)
