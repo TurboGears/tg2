@@ -1,10 +1,9 @@
 import mimetypes
 from datetime import datetime
 from email.utils import mktime_tz, parsedate_tz
+from functools import lru_cache
 from os.path import getmtime, getsize, isfile, join, normcase, normpath
 from time import gmtime, time
-
-from functools import lru_cache
 
 from webob.exc import HTTPBadRequest, HTTPForbidden, HTTPNotFound
 
@@ -171,7 +170,9 @@ class StaticsMiddleware(object):
     def __call__(self, environ, start_response):
         full_path = environ["PATH_INFO"]
         if INVALID_PATH_PARTS(full_path.split("/")):
-            return HTTPNotFound("Out of bounds: %s" % full_path)(environ, start_response)
+            return HTTPNotFound("Out of bounds: %s" % full_path)(
+                environ, start_response
+            )
         filepath = self._resolve_path(full_path)
 
         if isfile(filepath):
