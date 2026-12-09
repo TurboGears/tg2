@@ -3,11 +3,13 @@
 # the MIT License: http://www.opensource.org/licenses/mit-license.php
 import asyncio
 import inspect
+from contextvars import Context, copy_context
+import weakref
 
 import pytest
 from webtest import TestApp
 
-from tg.support.registry import DispatchingConfig, RegistryManager, StackedObjectProxy
+from tg.support.registry import DispatchingConfig, Registry, RegistryManager, StackedObjectProxy
 from tg.util import Bunch
 
 regobj = StackedObjectProxy()
@@ -154,6 +156,17 @@ def test_stacked_object_pop_never_registered():
     with pytest.raises(AssertionError):
         regobj._pop_object()
 
+def test_stacked_object_non_string_name():
+    proxy = StackedObjectProxy(name=123)
+    with pytest.raises(TypeError, match='name: 123'):
+        proxy._current_obj()
+
+    obj = {'value': 'registered'}
+    proxy._push_object(obj)
+    assert proxy['value'] == 'registered'
+    proxy._pop_object(obj)
+
+
 def test_stacked_object_stack():
     so = StackedObjectProxy()
 
@@ -187,6 +200,52 @@ def test_stacked_object_preserved():
     so._pop_object()
 
 
+def test_stacked_object_async_contexts():
+    proxy = StackedObjectProxy()
+    parent = {'value': 'parent'}
+    proxy._push_object(parent)
+
+    async def run():
+        ready = asyncio.Event()
+        proceed = asyncio.Event()
+
+        async def first():
+            registry = Registry(enable_preservation=True)
+            registry.prepare()
+            first_obj = {'value': 'first'}
+            registry.register(proxy, first_obj)
+            try:
+                registry.preserve()
+                ready.set()
+                await proceed.wait()
+                assert proxy['value'] == 'first'
+                assert proxy._is_preserved
+            finally:
+                registry.cleanup()
+                assert proxy._current_obj() is first_obj
+                assert proxy._is_preserved
+                proxy._pop_object()
+            assert proxy['value'] == 'parent'
+
+        async def second():
+            await ready.wait()
+            assert proxy['value'] == 'parent'
+            assert not proxy._is_preserved
+            proxy._pop_object()
+            assert proxy._object_stack() == []
+            proceed.set()
+
+        await asyncio.gather(first(), second())
+        assert proxy['value'] == 'parent'
+        assert not proxy._is_preserved
+
+    try:
+        asyncio.run(run())
+        assert proxy._current_obj() is parent
+    finally:
+        proxy._pop_object()
+
+
 def test_stacked_object_inspect():
     if not hasattr(inspect, 'unwrap'):
         pytest.skip("unwrap unavailable")
@@ -214,6 +273,27 @@ def test_solo_registry():
     assert 'Hello world' in res
     assert 'The variable is' in res
     assert "{'hi': 'people'}" in res
+    assert not regobj._object_stack()
+
+def test_requests_do_not_retain_registry_context_bindings():
+    def run():
+        registries = []
+
+        def app(environ, start_response):
+            registries.append(weakref.ref(environ['paste.registry']))
+            environ['paste.registry'].register(regobj, {'hi': 'people'})
+            return []
+
+        app = RegistryManager(app)
+        app({}, None)
+        bindings_after_first = len(copy_context())
+        for _ in range(100):
+            app({}, None)
+        assert len(copy_context()) == bindings_after_first
+        assert all(registry() is None for registry in registries)
+
+    Context().run(run)
+
 
 def test_registry_no_object_error():
     app = TestApp(simpleapp_withregistry)
@@ -240,6 +320,7 @@ def test_double_registry():
     assert "{'hi': 'people'}" in res
     assert "InsertValue at depth 0 is {'bye': 'friends'}" in res
     assert "AppendValue at depth 0 is {'bye': 'friends'}" in res
+    assert not regobj._object_stack()
 
 def test_really_deep_registry():
     keylist = ['fred', 'wilma', 'barney', 'homer', 'marge', 'bart', 'lisa',
@@ -333,8 +414,10 @@ def test_registry_not_preserved_when_disabled():
 
 
 def test_registry_preserved_when_forcefuly_preserved():
+    obj = {'hi':'people'}
+
     def app(environ, start_response):
-        environ['paste.registry'].register(regobj, {'hi':'people'})
+        environ['paste.registry'].register(regobj, obj)
         environ['paste.registry'].preserve(force=True)
         return ['HI']
 
@@ -343,8 +426,10 @@ def test_registry_preserved_when_forcefuly_preserved():
 
     app_with_rm(environ, None)
 
-    # check the object are preserved as force=True was used
-    assert regobj._object_stack()
+    try:
+        assert regobj._current_obj() is obj
+    finally:
+        regobj._pop_object()
 
 
 def test_dispatch_config():
@@ -410,3 +495,76 @@ def test_stacked_object_twice():
         # Looping again will crash because we already popped
         # The registered object and cleanup will fail.
         pass
+
+
+def test_registry_manager_cleans_up_after_async_registration():
+    proxy = StackedObjectProxy()
+    child_proxy = StackedObjectProxy()
+    parent = {'value': 'parent'}
+    registries = []
+
+    def app(environ, start_response):
+        registry = environ['paste.registry']
+        registries.append(registry)
+        registry.register(proxy, parent)
+
+        async def run():
+            registry.register(proxy, {'value': 'child'})
+            registry.register(child_proxy, {'value': 'child'})
+            assert proxy['value'] == 'child'
+            assert child_proxy['value'] == 'child'
+
+        asyncio.run(run())
+        assert proxy._current_obj() is parent
+        assert not child_proxy._object_stack()
+        start_response('200 OK', [('Content-type', 'text/plain')])
+        return [b'OK']
+
+    response = TestApp(RegistryManager(app)).get('/')
+    assert response.text == 'OK'
+    assert not proxy._object_stack()
+    assert not child_proxy._object_stack()
+    assert not registries[0].reglist
+
+
+def test_registry_async_registration_is_isolated_from_wsgi_context():
+    proxy = StackedObjectProxy()
+    other = StackedObjectProxy()
+    parent = {'value': 'parent'}
+
+    def app(environ, start_response):
+        registry = environ['paste.registry']
+        registry.register(proxy, parent)
+
+        async def run():
+            ready = asyncio.Event()
+            proceed = asyncio.Event()
+
+            async def first():
+                assert proxy._current_obj() is parent
+                registry.register(proxy, {'value': 'child'})
+                registry.register(other, {'value': 'child'})
+                ready.set()
+                await proceed.wait()
+                assert proxy['value'] == 'child'
+                registry.cleanup()
+                assert not proxy._object_stack()
+                assert not other._object_stack()
+
+            async def second():
+                await ready.wait()
+                assert proxy._current_obj() is parent
+                assert not other._object_stack()
+                proceed.set()
+
+            await asyncio.gather(first(), second())
+            assert proxy._current_obj() is parent
+
+        asyncio.run(run())
+        assert proxy._current_obj() is parent
+        assert not other._object_stack()
+        return []
+
+    RegistryManager(app)({}, None)
+    assert not proxy._object_stack()
+    assert not other._object_stack()
