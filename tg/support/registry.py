@@ -8,7 +8,7 @@ global objects for TurboGears2.
 # the MIT License: http://www.opensource.org/licenses/mit-license.php
 """
 
-import threading as threadinglocal
+from contextvars import ContextVar
 
 from tg.support import NoDefault
 from tg.support.objectproxy import TurboGearsObjectProxy
@@ -29,7 +29,7 @@ class StackedObjectProxy(TurboGearsObjectProxy):
     """Track an object instance internally using a stack
 
     The StackedObjectProxy proxies access to an object internally using a
-    stacked thread-local. This makes it safe for complex WSGI environments
+    stacked context-local. This makes it safe for complex WSGI environments
     where access to the object may be desired in multiple places without
     having to pass the actual object around.
 
@@ -43,12 +43,12 @@ class StackedObjectProxy(TurboGearsObjectProxy):
     def __init__(self, default=NoDefault, name="Default"):
         """Create a new StackedObjectProxy
 
-        If a default is given, its used in every thread if no other object
+        If a default is given, its used in every context if no other object
         has been pushed on.
 
         """
         self.__dict__["____name__"] = name
-        self.__dict__["____local__"] = threadinglocal.local()
+        self.__dict__["____local__"] = ContextVar("StackedObjectProxy", default=())
         if default is not NoDefault:
             self.__dict__["____default_object__"] = default
 
@@ -59,10 +59,7 @@ class StackedObjectProxy(TurboGearsObjectProxy):
         provided will be used. Otherwise, a TypeError will be raised.
 
         """
-        try:
-            objects = self.____local__.objects
-        except AttributeError:
-            objects = None
+        objects = self.____local__.get()
 
         if objects:
             return objects[-1][0]
@@ -77,7 +74,7 @@ class StackedObjectProxy(TurboGearsObjectProxy):
                 )
 
     def _push_object(self, obj):
-        """Make ``obj`` the active object for this thread-local.
+        """Make ``obj`` the active object for this context.
 
         This should be used like:
 
@@ -92,65 +89,43 @@ class StackedObjectProxy(TurboGearsObjectProxy):
                 module.glob._pop_object(conf)
 
         """
-        try:
-            self.____local__.objects.append((obj, False))
-        except AttributeError:
-            self.____local__.objects = []
-            self.____local__.objects.append((obj, False))
+        local = self.____local__
+        local.set(local.get() + ((obj, False),))
 
     def _pop_object(self, obj=None):
-        """Remove a thread-local object.
+        """Remove a context-local object.
 
         If ``obj`` is given, it is checked against the popped object and an
         error is emitted if they don't match.
 
         """
-        try:
-            popped = self.____local__.objects.pop()
-            popped_obj = popped[0]
-
-            if obj and popped_obj is not obj:
-                raise AssertionError(
-                    "The object popped (%s) is not the same as the object "
-                    "expected (%s)" % (popped_obj, obj)
-                )
-        except (AttributeError, IndexError):
+        local = self.____local__
+        objects = local.get()
+        if not objects:
             raise AssertionError("No object has been registered for this thread")
+        popped_obj = objects[-1][0]
+        local.set(objects[:-1])
+        if obj and popped_obj is not obj:
+            raise AssertionError(
+                "The object popped (%s) is not the same as the object "
+                "expected (%s)" % (popped_obj, obj)
+            )
 
     def _object_stack(self):
-        """Returns all of the objects stacked in this container
-
-        (Might return [] if there are none)
-        """
-        try:
-            try:
-                objs = self.____local__.objects
-            except AttributeError:
-                return []
-            return objs[:]
-        except AssertionError:  # pragma: no cover
-            return []
+        """Returns a snapshot of the objects stacked in this container."""
+        return list(self.____local__.get())
 
     def _preserve_object(self):
-        try:
-            object, preserved = self.____local__.objects[-1]
-        except (AttributeError, IndexError):
-            return
-
-        self.____local__.objects[-1] = (object, True)
+        local = self.____local__
+        objects = local.get()
+        if objects:
+            local.set(objects[:-1] + ((objects[-1][0], True),))
 
     @property
     def _is_preserved(self):
-        try:
-            objects = self.____local__.objects
-        except AttributeError:
-            return False
+        objects = self.____local__.get()
+        return objects[-1][1] if objects else False
 
-        if not objects:
-            return False
-
-        object, preserved = objects[-1]
-        return preserved
 
 
 class Registry(object):
@@ -290,10 +265,10 @@ class DispatchingConfig(StackedObjectProxy):
     """
     This is a configuration object that can be used globally,
     imported, have references held onto.  The configuration may differ
-    by thread (or may not).
+    by context (or may not).
 
     Specific configurations are registered (and deregistered) either
-    for the process or for threads.
+    for the process or for contexts.
     """
 
     # @@: What should happen when someone tries to add this
@@ -306,8 +281,8 @@ class DispatchingConfig(StackedObjectProxy):
 
     def push_thread_config(self, conf):
         """
-        Make ``conf`` the active configuration for this thread.
-        Thread-local configuration always overrides process-wide
+        Make ``conf`` the active configuration for this context.
+        Context-local configuration always overrides process-wide
         configuration.
 
         This should be used like::
@@ -323,7 +298,7 @@ class DispatchingConfig(StackedObjectProxy):
 
     def pop_thread_config(self, conf=None):
         """
-        Remove a thread-local configuration.  If ``conf`` is given,
+        Remove a context-local configuration.  If ``conf`` is given,
         it is checked against the popped configuration and an error
         is emitted if they don't match.
         """
