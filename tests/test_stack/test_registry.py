@@ -3,6 +3,8 @@
 # the MIT License: http://www.opensource.org/licenses/mit-license.php
 import asyncio
 import inspect
+from contextvars import Context, copy_context
+import weakref
 
 import pytest
 from webtest import TestApp
@@ -273,6 +275,26 @@ def test_solo_registry():
     assert "{'hi': 'people'}" in res
     assert not regobj._object_stack()
 
+def test_requests_do_not_retain_registry_context_bindings():
+    def run():
+        registries = []
+
+        def app(environ, start_response):
+            registries.append(weakref.ref(environ['paste.registry']))
+            environ['paste.registry'].register(regobj, {'hi': 'people'})
+            return []
+
+        app = RegistryManager(app)
+        app({}, None)
+        bindings_after_first = len(copy_context())
+        for _ in range(100):
+            app({}, None)
+        assert len(copy_context()) == bindings_after_first
+        assert all(registry() is None for registry in registries)
+
+    Context().run(run)
+
+
 def test_registry_no_object_error():
     app = TestApp(simpleapp_withregistry)
     with pytest.raises(TypeError):
@@ -473,3 +495,76 @@ def test_stacked_object_twice():
         # Looping again will crash because we already popped
         # The registered object and cleanup will fail.
         pass
+
+
+def test_registry_manager_cleans_up_after_async_registration():
+    proxy = StackedObjectProxy()
+    child_proxy = StackedObjectProxy()
+    parent = {'value': 'parent'}
+    registries = []
+
+    def app(environ, start_response):
+        registry = environ['paste.registry']
+        registries.append(registry)
+        registry.register(proxy, parent)
+
+        async def run():
+            registry.register(proxy, {'value': 'child'})
+            registry.register(child_proxy, {'value': 'child'})
+            assert proxy['value'] == 'child'
+            assert child_proxy['value'] == 'child'
+
+        asyncio.run(run())
+        assert proxy._current_obj() is parent
+        assert not child_proxy._object_stack()
+        start_response('200 OK', [('Content-type', 'text/plain')])
+        return [b'OK']
+
+    response = TestApp(RegistryManager(app)).get('/')
+    assert response.text == 'OK'
+    assert not proxy._object_stack()
+    assert not child_proxy._object_stack()
+    assert not registries[0].reglist
+
+
+def test_registry_async_registration_is_isolated_from_wsgi_context():
+    proxy = StackedObjectProxy()
+    other = StackedObjectProxy()
+    parent = {'value': 'parent'}
+
+    def app(environ, start_response):
+        registry = environ['paste.registry']
+        registry.register(proxy, parent)
+
+        async def run():
+            ready = asyncio.Event()
+            proceed = asyncio.Event()
+
+            async def first():
+                assert proxy._current_obj() is parent
+                registry.register(proxy, {'value': 'child'})
+                registry.register(other, {'value': 'child'})
+                ready.set()
+                await proceed.wait()
+                assert proxy['value'] == 'child'
+                registry.cleanup()
+                assert not proxy._object_stack()
+                assert not other._object_stack()
+
+            async def second():
+                await ready.wait()
+                assert proxy._current_obj() is parent
+                assert not other._object_stack()
+                proceed.set()
+
+            await asyncio.gather(first(), second())
+            assert proxy._current_obj() is parent
+
+        asyncio.run(run())
+        assert proxy._current_obj() is parent
+        assert not other._object_stack()
+        return []
+
+    RegistryManager(app)({}, None)
+    assert not proxy._object_stack()
+    assert not other._object_stack()

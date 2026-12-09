@@ -127,6 +127,9 @@ class StackedObjectProxy(TurboGearsObjectProxy):
         return objects[-1][1] if objects else False
 
 
+_registry_lists = ContextVar("Registry.reglists", default={})
+
+
 class Registry(object):
     """Track objects and stacked object proxies for removal
 
@@ -150,12 +153,23 @@ class Registry(object):
         used to register objects.
 
         """
-        self.reglist = []
-
         # preservation makes possible to keep around the objects
         # this is especially useful when debugging to avoid
         # discarding the objects after request completion.
         self.enable_preservation = enable_preservation
+
+    @property
+    def reglist(self):
+        return _registry_lists.get().get(self, [])
+
+    @reglist.setter
+    def reglist(self, value):
+        registries = _registry_lists.get().copy()
+        if value:
+            registries[self] = value
+        else:
+            registries.pop(self, None)
+        _registry_lists.set(registries)
 
     def prepare(self):
         """Used to create a new registry context
@@ -165,7 +179,7 @@ class Registry(object):
         for registering objects.
 
         """
-        self.reglist.append({})
+        self.reglist = self.reglist + [{}]
 
     def register(self, stacked, obj):
         """Register an object with a StackedObjectProxy"""
@@ -175,7 +189,7 @@ class Registry(object):
             # stacked objects by setting them to None.
             return
 
-        myreglist = self.reglist[-1]
+        myreglist = self.reglist[-1].copy()
         stacked_id = id(stacked)
         if stacked_id in myreglist:
             stacked._pop_object(myreglist[stacked_id][1])
@@ -187,6 +201,7 @@ class Registry(object):
 
         stacked._push_object(obj)
         myreglist[stacked_id] = (stacked, obj)
+        self.reglist = self.reglist[:-1] + [myreglist]
 
     def cleanup(self):
         """Remove all objects from all StackedObjectProxy instances that
@@ -194,7 +209,7 @@ class Registry(object):
         for stacked, obj in self.reglist[-1].values():
             if not _getboolattr(stacked, "_is_preserved"):
                 stacked._pop_object(obj)
-        self.reglist.pop()
+        self.reglist = self.reglist[:-1]
 
     def preserve(self, force=False):
         if not self.enable_preservation and force is False:
