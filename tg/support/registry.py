@@ -127,7 +127,6 @@ class StackedObjectProxy(TurboGearsObjectProxy):
         return objects[-1][1] if objects else False
 
 
-
 class Registry(object):
     """Track objects and stacked object proxies for removal
 
