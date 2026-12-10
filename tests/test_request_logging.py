@@ -176,23 +176,16 @@ def test_arbitrary_pushed_object_is_tagged_by_id(root_capture):
         pop_request(locals)
 
 
-def test_filter_never_raises_when_proxy_is_broken(root_capture, monkeypatch):
+@pytest.mark.parametrize("exc", [
+    RuntimeError("otel monkeypatched this"),
+    TypeError("No object has been registered for this thread"),
+])
+def test_filter_never_raises_when_proxy_lookup_fails(root_capture, monkeypatch, exc):
     class BrokenProxy:
         def _current_obj(self):
-            raise RuntimeError("otel monkeypatched this")
+            raise exc
 
     monkeypatch.setattr(request_logging, "request", BrokenProxy())
-    enable_request_id_logging()
-    logging.getLogger("x").warning("must not raise")
-    assert root_capture.records[0].request_id == NO_REQUEST
-
-
-def test_filter_never_raises_when_request_lookup_raises_typeerror(root_capture, monkeypatch):
-    class EmptyProxy:
-        def _current_obj(self):
-            raise TypeError("No object has been registered for this thread")
-
-    monkeypatch.setattr(request_logging, "request", EmptyProxy())
     enable_request_id_logging()
     logging.getLogger("x").warning("must not raise")
     assert root_capture.records[0].request_id == NO_REQUEST
@@ -225,24 +218,16 @@ def test_otel_style_wrapping_factory_keeps_both_attributes(root_capture, pushed_
     assert record.request_id == id(pushed_request)
 
 
-def test_slotted_record_class_does_not_crash_filter(root_capture, pushed_request):
-    class SlottedRecord(logging.LogRecord):
-        __slots__ = ("trace_id",)
+def test_truly_slotted_record_object_does_not_crash_filter():
+    """A record object that rejects setattr entirely (no __dict__, unlike a
+    LogRecord subclass): even the fallback ``request_id = "-"`` fails, the
+    inner except must swallow it and filter() must still return True."""
+    class Slotted:
+        __slots__ = ()
 
-    old_factory = logging.getLogRecordFactory()
-
-    def factory(*args, **kwargs):
-        record = old_factory(*args, **kwargs)
-        slotted = SlottedRecord(
-            record.name, record.levelno, record.pathname, record.lineno,
-            record.msg, record.args, record.exc_info)
-        return slotted
-
-    logging.setLogRecordFactory(factory)
-    enable_request_id_logging()
-    logging.getLogger("x").warning("slotted record")  # must not raise
-    assert len(root_capture.records) == 1
-    assert root_capture.records[0].request_id == id(pushed_request)
+    record = Slotted()
+    assert RequestIdFilter().filter(record) is True
+    assert not hasattr(record, REQUEST_ID_ATTR)
 
 
 # --- Installation / config ----------------------------------------------------
@@ -283,10 +268,6 @@ def test_disable_removes_filter_everywhere():
 def test_request_logging_enabled_parsing(value, expected):
     conf = {} if value is None else {"logging.request_id": value}
     assert request_logging_enabled(conf) is expected
-
-
-def test_missing_flag_defaults_to_off():
-    assert request_logging_enabled({}) is False
 
 
 # --- Formatter safety ---------------------------------------------------------
@@ -337,24 +318,26 @@ def test_child_logger_records_are_tagged_through_root_handler(root_capture, push
 
 
 def test_sentry_style_extra_handler_without_filter_never_raises(root_capture, pushed_request):
-    """A handler added later with a non-defaults formatter must not crash emit."""
+    """A root handler added AFTER enable (so it never gets the filter) with a
+    strict ``%(request_id)s`` formatter and no defaults: in production mode
+    (raiseExceptions=False) the log call must not raise — StreamHandler.emit
+    catches the Formatter KeyError and Handler.handleError swallows it — while
+    the filtered handler still receives and tags the record."""
+    import io
+
     logging.raiseExceptions = False  # production mode
-    strict = CaptureHandler(logging.Formatter("%(request_id)s %(message)s"))
+    enable_request_id_logging()
+    strict = logging.StreamHandler(io.StringIO())
+    strict.setFormatter(logging.Formatter("%(request_id)s %(message)s"))
     root = logging.getLogger()
     root.addHandler(strict)
     try:
-        enable_request_id_logging()
+        assert not any(isinstance(f, RequestIdFilter) for f in strict.filters)
         logging.getLogger("x").warning("mixed handlers")  # must not raise
         assert len(root_capture.records) == 1
+        assert root_capture.records[0].request_id == id(pushed_request)
     finally:
         root.removeHandler(strict)
-
-
-def test_raiseexceptions_false_swallows_everything(root_capture):
-    logging.raiseExceptions = False
-    enable_request_id_logging()
-    logging.getLogger("x").warning("prod mode")
-    assert len(root_capture.records) == 1
 
 
 # --- End-to-end through a real TG app -----------------------------------------
