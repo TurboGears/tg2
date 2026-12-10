@@ -19,7 +19,7 @@ errors.
 """
 import logging
 
-from ..request_local import request
+from ..request_local import context, request
 from .converters import asbool
 
 REQUEST_ID_ATTR = "request_id"
@@ -36,7 +36,14 @@ class RequestIdFilter(logging.Filter):
             if hasattr(record, REQUEST_ID_ATTR):
                 # Another integration (e.g. OpenTelemetry) already tagged it.
                 return True
-            record.request_id = id(request._current_obj())
+            if getattr(context, "_is_preserved", False):
+                # Debug mode (debug=true -> RegistryManager(preserve_exceptions=True)):
+                # after a crashed request the context stays pushed on the stack marked
+                # as preserved for post-mortem inspection. Don't attribute log lines
+                # to that dead request.
+                record.request_id = NO_REQUEST
+            else:
+                record.request_id = id(request._current_obj())
         except Exception:
             try:
                 record.request_id = NO_REQUEST

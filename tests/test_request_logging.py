@@ -110,6 +110,22 @@ def test_popped_request_yields_dash(root_capture):
     assert root_capture.records[0].request_id == NO_REQUEST
 
 
+def test_preserved_context_after_crash_yields_dash(root_capture):
+    """Debug mode (debug=true -> preserve_exceptions=True): after a crashed
+    request Registry.preserve() marks the context preserved and cleanup skips
+    it, so the dead RequestLocals stays pushed. Log lines emitted afterwards
+    must NOT be attributed to that dead request."""
+    req, locals = push_request()
+    try:
+        request_local.context._preserve_object()  # what Registry.preserve() does
+        assert request_local.context._is_preserved
+        enable_request_id_logging()
+        logging.getLogger("x").warning("post-crash line")
+        assert root_capture.records[0].request_id == NO_REQUEST
+    finally:
+        pop_request(locals)
+
+
 def test_nested_push_uses_innermost_request(root_capture):
     outer, outer_locals = push_request()
     inner, inner_locals = push_request()
