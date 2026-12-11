@@ -2,7 +2,8 @@ import mimetypes
 from datetime import datetime
 from email.utils import mktime_tz, parsedate_tz
 from functools import lru_cache
-from os.path import getmtime, getsize, isfile, join, normcase, normpath
+from os.path import getmtime, getsize, isfile
+from pathlib import Path
 from time import gmtime, time
 
 from webob.exc import HTTPBadRequest, HTTPForbidden, HTTPNotFound
@@ -155,17 +156,18 @@ INVALID_PATH_PARTS = set(["..", "."]).intersection
 
 
 class StaticsMiddleware(object):
-    def _adapt_path(self, path):
-        return normcase(normpath(path))
-
     def __init__(self, app, root_dir, cache_max_age=3600):
         self.app = app
         self.cache_max_age = cache_max_age
-        self.doc_root = self._adapt_path(root_dir)
+        self.doc_root = root_dir
         self._resolve_path = lru_cache(maxsize=1024)(self._resolve)
 
     def _resolve(self, full_path):
-        return self._adapt_path(join(self.doc_root, *full_path.split("/")))
+        root = Path(self.doc_root).resolve()
+        candidate = (root / full_path.lstrip("/")).resolve()
+        if not candidate.is_relative_to(root):
+            raise HTTPNotFound("Out of bounds: %s" % full_path)
+        return candidate
 
     def __call__(self, environ, start_response):
         full_path = environ["PATH_INFO"]
@@ -173,7 +175,10 @@ class StaticsMiddleware(object):
             return HTTPNotFound("Out of bounds: %s" % full_path)(
                 environ, start_response
             )
-        filepath = self._resolve_path(full_path)
+        try:
+            filepath = self._resolve_path(full_path)
+        except HTTPNotFound as e:
+            return e(environ, start_response)
 
         if isfile(filepath):
             return FileServeApp(filepath, self.cache_max_age)(environ, start_response)

@@ -1,15 +1,27 @@
+import ntpath
 from datetime import datetime
+from pathlib import PureWindowsPath
 
 import pytest
 from webob import Request
 from webob.exc import HTTPBadRequest
 from webtest import TestApp
 
+import tg.support.statics as statics
 from tg.support.statics import FileServeApp, StaticsMiddleware
 
 
 def FakeApp(environ, start_response):
     return ['APP']
+
+
+class WindowsPath(PureWindowsPath):
+    """PureWindowsPath with a concrete-style resolve() so Windows path
+    semantics (backslash separators, ``..`` collapsing) can be simulated
+    on POSIX CI."""
+
+    def resolve(self, strict=False):
+        return type(self)(ntpath.abspath(ntpath.normpath(str(self))))
 
 class TestStatics(object):
     def setup_method(self):
@@ -59,6 +71,40 @@ class TestStatics(object):
 
     def test_forbidden_path(self):
         r = self.app.get('/missing/../test.html', status=404)
+        assert 'Out of bounds' in r
+
+    def test_url_encoded_traversal(self):
+        r = self.app.get('/%2e%2e/%2e%2e/etc/passwd', status=404)
+        assert 'Out of bounds' in r
+
+    @pytest.mark.parametrize('payload', [
+        r'/..\..\..\Windows\win.ini',
+        r'/css/..\..\..\inetpub\wwwroot\web.config',
+        r'/..\..\app\config\app.ini',
+    ])
+    def test_backslash_traversal_windows_semantics(self, monkeypatch, payload):
+        monkeypatch.setattr(statics, 'Path', WindowsPath)
+        app = TestApp(StaticsMiddleware(FakeApp, './tests'))
+        r = app.get(payload, status=404)
+        assert 'Out of bounds' in r
+
+    def test_nested_path_served(self, tmp_path):
+        css = tmp_path / 'sub' / 'dir' / 'file.css'
+        css.parent.mkdir(parents=True)
+        css.write_text('body {}')
+        app = TestApp(StaticsMiddleware(FakeApp, str(tmp_path)))
+        r = app.get('/sub/dir/file.css')
+        assert r.status_code == 200
+        assert 'body {}' in r
+
+    def test_symlink_escaping_root_refused(self, tmp_path):
+        outside = tmp_path / 'outside.txt'
+        outside.write_text('SECRET')
+        root = tmp_path / 'static'
+        root.mkdir()
+        (root / 'link.txt').symlink_to(outside)
+        app = TestApp(StaticsMiddleware(FakeApp, str(root)))
+        r = app.get('/link.txt', status=404)
         assert 'Out of bounds' in r
 
     def test_FileApp_non_existing_file(self):
