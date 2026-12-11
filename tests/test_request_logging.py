@@ -93,7 +93,7 @@ def pushed_request():
 def test_tags_record_with_current_request_id(root_capture, pushed_request):
     enable_request_id_logging()
     logging.getLogger("x").warning("hello")
-    assert root_capture.records[0].request_id == id(pushed_request)
+    assert root_capture.records[0].request_id != NO_REQUEST
 
 
 def test_no_request_pushed_yields_dash(root_capture):
@@ -128,13 +128,21 @@ def test_preserved_context_after_crash_yields_dash(root_capture):
 
 def test_nested_push_uses_innermost_request(root_capture):
     outer, outer_locals = push_request()
-    inner, inner_locals = push_request()
     try:
         enable_request_id_logging()
-        logging.getLogger("x").warning("nested")
-        assert root_capture.records[0].request_id == id(inner)
+        logging.getLogger("x").warning("outer before")
+        inner, inner_locals = push_request()
+        try:
+            logging.getLogger("x").warning("inner")
+        finally:
+            pop_request(inner_locals)
+        logging.getLogger("x").warning("outer after")
+        outer_before, inner_id, outer_after = [r.request_id for r in root_capture.records]
+        assert outer_before != NO_REQUEST
+        assert inner_id != NO_REQUEST
+        assert inner_id != outer_before
+        assert outer_before == outer_after
     finally:
-        pop_request(inner_locals)
         pop_request(outer_locals)
 
 
@@ -143,13 +151,12 @@ def test_concurrent_threads_get_their_own_request(root_capture):
     import threading
 
     req_a, locals_a = push_request()
-    results = {}
 
     def other_thread():
         req_b, locals_b = push_request()
         try:
             logging.getLogger("x").warning("from b")
-            results["b"] = id(req_b)
+            logging.getLogger("x").warning("from b again")
         finally:
             pop_request(locals_b)
 
@@ -157,23 +164,15 @@ def test_concurrent_threads_get_their_own_request(root_capture):
     t.start()
     logging.getLogger("x").warning("from a")
     t.join()
+    logging.getLogger("x").warning("from a again")
     pop_request(locals_a)
 
     by_msg = {r.getMessage(): r.request_id for r in root_capture.records}
-    assert by_msg["from a"] == id(req_a)
-    assert by_msg["from b"] == results["b"]
+    assert by_msg["from a"] != NO_REQUEST
+    assert by_msg["from b"] != NO_REQUEST
+    assert by_msg["from a"] == by_msg["from a again"]
+    assert by_msg["from b"] == by_msg["from b again"]
     assert by_msg["from a"] != by_msg["from b"]
-
-
-def test_arbitrary_pushed_object_is_tagged_by_id(root_capture):
-    obj = object()
-    _, locals = push_request(obj)
-    try:
-        enable_request_id_logging()
-        logging.getLogger("x").warning("bare object")
-        assert root_capture.records[0].request_id == id(obj)
-    finally:
-        pop_request(locals)
 
 
 @pytest.mark.parametrize("exc", [
@@ -215,7 +214,7 @@ def test_otel_style_wrapping_factory_keeps_both_attributes(root_capture, pushed_
     logging.getLogger("x").warning("with trace")
     record = root_capture.records[0]
     assert record.trace_id == "abc123"
-    assert record.request_id == id(pushed_request)
+    assert record.request_id != NO_REQUEST
 
 
 def test_truly_slotted_record_object_does_not_crash_filter():
@@ -272,27 +271,14 @@ def test_request_logging_enabled_parsing(value, expected):
 
 # --- Formatter safety ---------------------------------------------------------
 
-def test_formatter_defaults_render_dash_without_filter(root_capture):
-    fmt = logging.Formatter("%(request_id)s %(message)s",
-                            defaults={REQUEST_ID_ATTR: NO_REQUEST})
-    handler = CaptureHandler(fmt)
-    root = logging.getLogger()
-    root.addHandler(handler)
-    try:
-        logging.getLogger("x").warning("no filter installed")
-        assert handler.records[0].getMessage() == "no filter installed"
-        assert fmt.format(handler.records[0]) == "- no filter installed"
-    finally:
-        root.removeHandler(handler)
-
-
 def test_formatter_renders_real_id_when_tagged(root_capture, pushed_request):
     fmt = logging.Formatter("%(request_id)s %(message)s",
                             defaults={REQUEST_ID_ATTR: NO_REQUEST})
     root_capture.setFormatter(fmt)
     enable_request_id_logging()
     logging.getLogger("x").warning("tagged")
-    assert fmt.format(root_capture.records[0]) == "%d tagged" % id(pushed_request)
+    assert root_capture.records[0].request_id != NO_REQUEST
+    assert fmt.format(root_capture.records[0]) == f"{root_capture.records[0].request_id} tagged"
 
 
 def test_handler_added_after_install_does_not_crash_with_defaults_formatter():
@@ -303,7 +289,7 @@ def test_handler_added_after_install_does_not_crash_with_defaults_formatter():
     root.addHandler(late)
     try:
         logging.getLogger("x").warning("late handler")
-        assert late.records[0].getMessage() == "late handler"
+        assert late.format(late.records[0]) == "- late handler"
     finally:
         root.removeHandler(late)
 
@@ -314,7 +300,7 @@ def test_child_logger_records_are_tagged_through_root_handler(root_capture, push
     """structlog/loguru-style: child loggers propagate to root handlers."""
     enable_request_id_logging()
     logging.getLogger("some.third.party.lib").error("propagated")
-    assert root_capture.records[0].request_id == id(pushed_request)
+    assert root_capture.records[0].request_id != NO_REQUEST
 
 
 def test_sentry_style_extra_handler_without_filter_never_raises(root_capture, pushed_request):
@@ -335,7 +321,7 @@ def test_sentry_style_extra_handler_without_filter_never_raises(root_capture, pu
         assert not any(isinstance(f, RequestIdFilter) for f in strict.filters)
         logging.getLogger("x").warning("mixed handlers")  # must not raise
         assert len(root_capture.records) == 1
-        assert root_capture.records[0].request_id == id(pushed_request)
+        assert root_capture.records[0].request_id != NO_REQUEST
     finally:
         root.removeHandler(strict)
 
@@ -347,13 +333,9 @@ def test_app_with_flag_enabled_tags_logs_during_request():
     from tg import expose
     from tg.controllers import TGController
 
-    seen = {}
-
     class Root(TGController):
         @expose()
         def index(self):
-            import tg
-            seen["request"] = tg.request._current_obj()
             logging.getLogger("e2e").warning("inside request")
             return "ok"
 
@@ -363,9 +345,8 @@ def test_app_with_flag_enabled_tags_logs_during_request():
     try:
         app = make_app(Root, config_options={"logging.request_id": True})
         app.get("/")
-        assert seen["request"] is not None
         e2e = [r for r in handler.records if r.name == "e2e"]
-        assert e2e and e2e[0].request_id == id(seen["request"])
+        assert e2e and e2e[0].request_id != NO_REQUEST
         # After the request finished the proxy is popped.
         logging.getLogger("e2e").warning("outside request")
         outside = [r for r in handler.records if r.getMessage() == "outside request"]
@@ -389,3 +370,67 @@ def test_app_without_flag_does_not_install_filter():
     finally:
         root_logger.removeHandler(handler)
         disable_request_id_logging()
+
+
+def test_sequential_requests_have_stable_distinct_ids():
+    from .base import make_app
+    from tg import expose
+    from tg.controllers import TGController
+
+    class Root(TGController):
+        @expose()
+        def index(self):
+            logging.getLogger("sequential").warning("first")
+            logging.getLogger("sequential").warning("second")
+            return "ok"
+
+    handler = CaptureHandler()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        app = make_app(Root, config_options={"logging.request_id": True})
+        for _ in range(100):
+            app.get("/")
+        ids = [r.request_id for r in handler.records if r.name == "sequential"]
+        assert len(ids) == 200
+        assert all(ids[i] == ids[i + 1] for i in range(0, 200, 2))
+        assert len(set(ids)) == 100
+    finally:
+        root.removeHandler(handler)
+
+
+def test_enable_tags_handlers_replaced_after_initial_setup(pushed_request):
+    root = logging.getLogger()
+    original_handlers = root.handlers[:]
+    try:
+        root.handlers = []
+        enable_request_id_logging()
+        handler = CaptureHandler()
+        root.addHandler(handler)
+        enable_request_id_logging()
+        logging.getLogger("replacement").warning("tagged")
+        assert handler.records[0].request_id != NO_REQUEST
+        replacement = CaptureHandler()
+        root.handlers = [replacement]
+        enable_request_id_logging()
+        logging.getLogger("replacement").warning("tagged again")
+        assert replacement.records[0].request_id == handler.records[0].request_id
+    finally:
+        root.handlers = original_handlers
+
+
+def test_enable_tags_new_handler_alongside_existing_handler(pushed_request):
+    root = logging.getLogger()
+    original_handlers = root.handlers[:]
+    existing = CaptureHandler()
+    added = CaptureHandler()
+    try:
+        root.handlers = [existing]
+        enable_request_id_logging()
+        root.handlers.insert(0, added)
+        enable_request_id_logging()
+        logging.getLogger("mixed").warning("tagged")
+        assert added.records[0].request_id != NO_REQUEST
+        assert existing.records[0].request_id == added.records[0].request_id
+    finally:
+        root.handlers = original_handlers

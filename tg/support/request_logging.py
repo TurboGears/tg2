@@ -3,13 +3,13 @@
 
 When enabled (``logging.request_id = true`` in the deployment config) every
 log record emitted through the root logger handlers is tagged with a
-``request_id`` attribute holding ``id()`` of the :data:`tg.request` currently
-active on the emitting thread. When no request is active the attribute is
+``request_id`` attribute holding a unique identifier for the :data:`tg.request`
+currently active on the emitting thread. When no request is active the attribute is
 ``"-"``.
 
 The tag is read lazily at emit time from the request proxy, so it can never
-be attributed to the wrong *concurrent* request (two live requests always
-have distinct ``id()``) and a popped/finished request simply yields ``"-"``.
+be attributed to the wrong *concurrent* request, and a popped/finished
+request simply yields ``"-"``.
 
 The filter is fully defensive: any failure (missing request, broken proxy,
 third-party monkeypatching of :mod:`logging` such as OpenTelemetry record
@@ -19,14 +19,13 @@ errors.
 """
 
 import logging
+from uuid import uuid4
 
 from ..request_local import context, request
 from .converters import asbool
 
 REQUEST_ID_ATTR = "request_id"
 NO_REQUEST = "-"
-
-_installed = False
 
 
 class RequestIdFilter(logging.Filter):
@@ -44,7 +43,10 @@ class RequestIdFilter(logging.Filter):
                 # to that dead request.
                 record.request_id = NO_REQUEST
             else:
-                record.request_id = id(request._current_obj())
+                current_request = request._current_obj()
+                if not hasattr(current_request, "_logging_request_id"):
+                    current_request._logging_request_id = uuid4().int
+                record.request_id = current_request._logging_request_id
         except Exception:
             try:
                 record.request_id = NO_REQUEST
@@ -64,24 +66,18 @@ def request_logging_enabled(conf):
 def enable_request_id_logging():
     """Attach :class:`RequestIdFilter` to all current root logger handlers.
 
-    Idempotent. Handlers added later don't get the filter; pair the format
-    string with ``defaults={"request_id": "-"}`` so they still render.
+    Call again after logging setup or handler replacement to tag new handlers.
+    Until then, formatter defaults can provide a safe fallback.
     """
-    global _installed
-    if _installed:
-        return
     filt = RequestIdFilter()
     for handler in logging.getLogger().handlers:
         if not any(isinstance(f, RequestIdFilter) for f in handler.filters):
             handler.addFilter(filt)
-    _installed = True
 
 
 def disable_request_id_logging():
     """Remove :class:`RequestIdFilter` from all root logger handlers."""
-    global _installed
     for handler in logging.getLogger().handlers:
         handler.filters = [
             f for f in handler.filters if not isinstance(f, RequestIdFilter)
         ]
-    _installed = False
