@@ -17,6 +17,7 @@ factories) degrades to ``"-"`` instead of raising into the caller, because
 filter exceptions propagate out of ``logger.info(...)`` unlike handler
 errors.
 """
+
 import logging
 
 from ..request_local import context, request
@@ -80,5 +81,7 @@ def disable_request_id_logging():
     """Remove :class:`RequestIdFilter` from all root logger handlers."""
     global _installed
     for handler in logging.getLogger().handlers:
-        handler.filters = [f for f in handler.filters if not isinstance(f, RequestIdFilter)]
+        handler.filters = [
+            f for f in handler.filters if not isinstance(f, RequestIdFilter)
+        ]
     _installed = False
