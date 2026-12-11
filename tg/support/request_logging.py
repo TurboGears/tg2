@@ -7,9 +7,8 @@ log record emitted through the root logger handlers is tagged with a
 currently active on the emitting thread. When no request is active the attribute is
 ``"-"``.
 
-The tag is read lazily at emit time from the request proxy, so it can never
-be attributed to the wrong *concurrent* request, and a popped/finished
-request simply yields ``"-"``.
+The request is captured when the record is created, before handlers can
+buffer it. A popped/finished request yields ``"-"``.
 
 The filter is fully defensive: any failure (missing request, broken proxy,
 third-party monkeypatching of :mod:`logging` such as OpenTelemetry record
@@ -27,6 +26,10 @@ from .converters import asbool
 REQUEST_ID_ATTR = "request_id"
 NO_REQUEST = "-"
 
+_enabled = False
+_record_factory = None
+_previous_factory = None
+
 
 class RequestIdFilter(logging.Filter):
     """Attach ``request_id`` to every record passing through a handler."""
@@ -36,7 +39,9 @@ class RequestIdFilter(logging.Filter):
             if hasattr(record, REQUEST_ID_ATTR):
                 # Another integration (e.g. OpenTelemetry) already tagged it.
                 return True
-            if getattr(context, "_is_preserved", False):
+            if hasattr(record, "_tg_request_id"):
+                record.request_id = record._tg_request_id
+            elif getattr(context, "_is_preserved", False):
                 # Debug mode (debug=true -> RegistryManager(preserve_exceptions=True)):
                 # after a crashed request the context stays pushed on the stack marked
                 # as preserved for post-mortem inspection. Don't attribute log lines
@@ -69,6 +74,23 @@ def enable_request_id_logging():
     Call again after logging setup or handler replacement to tag new handlers.
     Until then, formatter defaults can provide a safe fallback.
     """
+    global _enabled, _record_factory, _previous_factory
+    if not _enabled or logging.getLogRecordFactory() is not _record_factory:
+        _previous_factory = logging.getLogRecordFactory()
+        previous_factory = _previous_factory
+
+        def record_factory(*args, **kwargs):
+            record = previous_factory(*args, **kwargs)
+            if _enabled and not hasattr(record, REQUEST_ID_ATTR):
+                RequestIdFilter().filter(record)
+                if hasattr(record, REQUEST_ID_ATTR):
+                    record._tg_request_id = record.request_id
+                    del record.request_id
+            return record
+
+        _record_factory = record_factory
+        logging.setLogRecordFactory(record_factory)
+        _enabled = True
     filt = RequestIdFilter()
     for handler in logging.getLogger().handlers:
         if not any(isinstance(f, RequestIdFilter) for f in handler.filters):
@@ -77,6 +99,10 @@ def enable_request_id_logging():
 
 def disable_request_id_logging():
     """Remove :class:`RequestIdFilter` from all root logger handlers."""
+    global _enabled
+    _enabled = False
+    if logging.getLogRecordFactory() is _record_factory:
+        logging.setLogRecordFactory(_previous_factory)
     for handler in logging.getLogger().handlers:
         handler.filters = [
             f for f in handler.filters if not isinstance(f, RequestIdFilter)

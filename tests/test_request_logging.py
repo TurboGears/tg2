@@ -358,15 +358,28 @@ def test_app_with_flag_enabled_tags_logs_during_request():
 
 def test_app_without_flag_does_not_install_filter():
     from .base import make_app
+    from tg import expose, request
     from tg.controllers import TGController
+
+    class Root(TGController):
+        @expose()
+        def index(self):
+            logging.getLogger("flag_off").warning("inside request")
+            assert not hasattr(request, "_logging_request_id")
+            return "ok"
 
     root_logger = logging.getLogger()
     handler = CaptureHandler()
     root_logger.addHandler(handler)
     try:
-        make_app(TGController)  # no logging.request_id
+        app = make_app(Root)  # no logging.request_id
+        app.get("/")
         assert not any(
             isinstance(f, RequestIdFilter) for f in handler.filters)
+        records = [r for r in handler.records if r.name == "flag_off"]
+        assert len(records) == 1
+        assert not hasattr(records[0], "request_id")
+        assert not hasattr(records[0], "_tg_request_id")
     finally:
         root_logger.removeHandler(handler)
         disable_request_id_logging()
@@ -434,3 +447,108 @@ def test_enable_tags_new_handler_alongside_existing_handler(pushed_request):
         assert existing.records[0].request_id == added.records[0].request_id
     finally:
         root.handlers = original_handlers
+
+
+def test_buffered_child_records_keep_request_at_log_time(root_capture):
+    from logging.handlers import MemoryHandler
+
+    logger = logging.getLogger("buffered.child")
+    old_level, old_propagate = logger.level, logger.propagate
+    buffer = MemoryHandler(10, flushLevel=logging.ERROR, target=root_capture)
+    logger.addHandler(buffer)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        enable_request_id_logging()
+        first_request, first = push_request()
+        try:
+            logger.info("first")
+            logger.info("explicit", extra={"request_id": "custom"})
+        finally:
+            pop_request(first)
+        logger.info("outside")
+        second_request, second = push_request()
+        try:
+            logger.error("second")
+        finally:
+            pop_request(second)
+        records = {r.getMessage(): r.request_id for r in root_capture.records}
+        assert records["first"] == first_request._logging_request_id
+        assert records["second"] == second_request._logging_request_id
+        assert records["first"] not in (NO_REQUEST, records["second"])
+        assert records["outside"] == NO_REQUEST
+        assert records["explicit"] == "custom"
+    finally:
+        logger.removeHandler(buffer)
+        buffer.close()
+        logger.setLevel(old_level)
+        logger.propagate = old_propagate
+
+
+def test_reenable_after_independent_factory_replacement_captures_buffered_records(root_capture):
+    from logging.handlers import MemoryHandler
+
+    logger = logging.getLogger("replaced.factory")
+    old_level, old_propagate = logger.level, logger.propagate
+    buffer = MemoryHandler(10, flushLevel=logging.ERROR, target=root_capture)
+    logger.addHandler(buffer)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    original_factory = logging.getLogRecordFactory()
+    try:
+        enable_request_id_logging()
+
+        def independent_factory(*args, **kwargs):
+            record = original_factory(*args, **kwargs)
+            record.external = True
+            return record
+
+        logging.setLogRecordFactory(independent_factory)
+        enable_request_id_logging()
+        first_request, first = push_request()
+        try:
+            logger.info("first")
+        finally:
+            pop_request(first)
+        second_request, second = push_request()
+        try:
+            logger.error("second")
+        finally:
+            pop_request(second)
+        first_record, second_record = root_capture.records
+        assert first_record.external and second_record.external
+        assert first_record.request_id == first_request._logging_request_id
+        assert second_record.request_id == second_request._logging_request_id
+        assert first_record.request_id not in (NO_REQUEST, second_record.request_id)
+    finally:
+        logger.removeHandler(buffer)
+        buffer.close()
+        logger.setLevel(old_level)
+        logger.propagate = old_propagate
+
+
+def test_disable_stops_capturing_after_external_factory_wraps_it(root_capture, pushed_request):
+    enable_request_id_logging()
+    wrapped = logging.getLogRecordFactory()
+
+    def external_factory(*args, **kwargs):
+        return wrapped(*args, **kwargs)
+
+    logging.setLogRecordFactory(external_factory)
+    enable_request_id_logging()
+    enable_request_id_logging()
+    logging.getLogger("disabled").warning("wrapped")
+    assert root_capture.records[-1].request_id != NO_REQUEST
+    disable_request_id_logging()
+    fresh_request, fresh_locals = push_request()
+    try:
+        logging.getLogger("disabled").warning("disabled")
+        record = root_capture.records[-1]
+        assert not hasattr(record, "request_id")
+        assert not hasattr(record, "_tg_request_id")
+        assert not hasattr(fresh_request, "_logging_request_id")
+    finally:
+        pop_request(fresh_locals)
+    enable_request_id_logging()
+    logging.getLogger("disabled").warning("enabled")
+    assert root_capture.records[-1].request_id != NO_REQUEST
