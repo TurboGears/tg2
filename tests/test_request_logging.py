@@ -385,6 +385,32 @@ def test_app_without_flag_does_not_install_filter():
         disable_request_id_logging()
 
 
+@pytest.mark.parametrize("disabled_options", [{}, {"logging.request_id": False},
+                                               {"logging.request_id": "false"}])
+def test_multiple_apps_respect_request_config(root_capture, disabled_options):
+    from .base import make_app
+    from tg import expose, request
+    from tg.controllers import TGController
+
+    class Root(TGController):
+        @expose()
+        def index(self):
+            logging.getLogger("multi_app").warning("inside")
+            return str(hasattr(request, "_logging_request_id"))
+
+    enabled = make_app(Root, config_options={"logging.request_id": True})
+    disabled = make_app(Root, config_options=disabled_options)
+    assert enabled.get("/").text == "True"
+    assert disabled.get("/").text == "False"
+    assert enabled.get("/").text == "True"
+    ids = [r.request_id for r in root_capture.records if r.name == "multi_app"]
+    assert ids[0] != NO_REQUEST
+    assert ids[1] == NO_REQUEST
+    assert ids[2] not in (NO_REQUEST, ids[0])
+    logging.getLogger("multi_app").warning("outside")
+    assert root_capture.records[-1].request_id == NO_REQUEST
+
+
 def test_sequential_requests_have_stable_distinct_ids():
     from .base import make_app
     from tg import expose

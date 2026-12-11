@@ -49,9 +49,13 @@ class RequestIdFilter(logging.Filter):
                 record.request_id = NO_REQUEST
             else:
                 current_request = request._current_obj()
-                if not hasattr(current_request, "_logging_request_id"):
-                    current_request._logging_request_id = uuid4().int
-                record.request_id = current_request._logging_request_id
+                conf = getattr(context, "config", None)
+                if conf is not None and not request_logging_enabled(conf):
+                    record.request_id = NO_REQUEST
+                else:
+                    if not hasattr(current_request, "_logging_request_id"):
+                        current_request._logging_request_id = uuid4().int
+                    record.request_id = current_request._logging_request_id
         except Exception:
             try:
                 record.request_id = NO_REQUEST
