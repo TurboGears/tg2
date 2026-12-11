@@ -5,6 +5,7 @@ from .. import milestones
 from ..configuration.utils import DependenciesList
 from ..request_local import config as reqlocal_config
 from ..support.hooks import hooks
+from ..support.request_logging import enable_request_id_logging, request_logging_enabled
 from ..util import Bunch
 from ..wsgiapp import TGApp
 from .base import (
@@ -63,6 +64,8 @@ class ApplicationConfigurator(Configurator):
             reqlocal_config.push_process_config(conf)
 
         milestones.config_ready.reach()
+        if request_logging_enabled(conf):
+            enable_request_id_logging()
         hooks.notify("initialized_config", args=(self, conf))
         return conf
 
