@@ -77,6 +77,10 @@ class TestStatics(object):
         r = self.app.get('/%2e%2e/%2e%2e/etc/passwd', status=404)
         assert 'Out of bounds' in r
 
+    def test_nul_byte_path(self):
+        r = self.app.get('/css/foo%00bar.css', status=404)
+        assert 'Out of bounds' in r
+
     @pytest.mark.parametrize('payload', [
         r'/..\..\..\Windows\win.ini',
         r'/css/..\..\..\inetpub\wwwroot\web.config',

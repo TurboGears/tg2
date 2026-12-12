@@ -177,8 +177,10 @@ class StaticsMiddleware(object):
             )
         try:
             filepath = self._resolve_path(full_path)
-        except HTTPNotFound as e:
-            return e(environ, start_response)
+        except (HTTPNotFound, ValueError) as e:
+            return HTTPNotFound("Out of bounds: %s" % full_path)(
+                environ, start_response
+            )
 
         if isfile(filepath):
             return FileServeApp(filepath, self.cache_max_age)(environ, start_response)
