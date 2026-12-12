@@ -151,6 +151,12 @@ def test_flash_javascript():
     assert expected in resp or epxected_reverse in resp, resp
     assert 'webflash.render()' in resp, resp
 
+def test_flash_javascript_uses_json_parse_not_eval():
+    app = setup_noDB()
+    resp = app.get('/flash_render?using_js=True')
+    assert 'JSON.parse' in resp, resp
+    assert 'eval(' not in resp, resp
+
 def test_flash_render_plain():
     app = setup_noDB()
     resp = app.get('/flash_render')

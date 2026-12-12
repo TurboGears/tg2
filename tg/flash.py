@@ -40,7 +40,7 @@ j.attachEvent(m,function(){j.detachEvent(m,arguments.callee);i()});\
 if(j.documentElement.doScroll&&!frameElement){(function(){if(e){return}try{j.documentElement.doScroll("left")}\
 catch(n){setTimeout(arguments.callee,0);return}i()})()}window.attachEvent("load",i)}}};\
 return function(m){f=m.name||"webflash";g=m.id||"webflash";l=b(m.on_display,l);a=b(m.create_node,a);\
-return{payload:h,render:d}}})();webflash.lj=function(s){var r;eval("r="+s);return r}};
+return{payload:h,render:d}}})();webflash.lj=function(s){return JSON.parse(s)}};
 (function() {
 var webflash = window.webflash({"id": "${container_id}", "name": "${cookie_name}"});
 ${js_call}
