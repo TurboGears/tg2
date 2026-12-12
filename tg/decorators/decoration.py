@@ -288,7 +288,7 @@ class Decoration(object):
         self.hooks.setdefault(hook_name, []).append(func)
 
     def _register_requirement(self, requirement):
-        self._register_hook("before_call", requirement._check_authorization)
+        self._register_hook("before_validate", requirement._check_authorization)
         self.requirements.append(requirement)
 
     def _register_controller_wrapper(self, wrapper):
