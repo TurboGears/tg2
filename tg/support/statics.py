@@ -171,7 +171,7 @@ class StaticsMiddleware(object):
 
     def __call__(self, environ, start_response):
         full_path = environ["PATH_INFO"]
-        if INVALID_PATH_PARTS(full_path.split("/")):
+        if INVALID_PATH_PARTS(full_path.split("/")) or "\0" in full_path:
             return HTTPNotFound("Out of bounds: %s" % full_path)(
                 environ, start_response
             )
