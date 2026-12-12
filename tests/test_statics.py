@@ -85,6 +85,8 @@ class TestStatics(object):
         r'/..\..\..\Windows\win.ini',
         r'/css/..\..\..\inetpub\wwwroot\web.config',
         r'/..\..\app\config\app.ini',
+        '/..%5C..%5C..%5CWindows%5Cwin.ini',
+        '/css/..%5C..%5C..%5Cinetpub%5Cwwwroot%5Cweb.config',
         '/C:/Windows/win.ini',
         r'/C:\Windows\win.ini',
         r'/C:Windows\win.ini',
