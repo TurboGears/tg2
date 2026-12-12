@@ -111,6 +111,22 @@ class TestStatics(object):
         r = app.get('/link.txt', status=404)
         assert 'Out of bounds' in r
 
+    def test_symlink_created_after_first_request_refused(self, tmp_path):
+        def app(environ, start_response):
+            start_response('200 OK', [('Content-Type', 'text/plain')])
+            return [b'APP']
+
+        outside = tmp_path / 'outside.txt'
+        outside.write_text('SECRET')
+        root = tmp_path / 'static'
+        root.mkdir()
+        wrapped = TestApp(StaticsMiddleware(app, str(root)))
+        r = wrapped.get('/new.txt')
+        assert r.text == 'APP'
+        (root / 'new.txt').symlink_to(outside)
+        r = wrapped.get('/new.txt', status=404)
+        assert 'Out of bounds' in r
+
     def test_FileApp_non_existing_file(self):
         fa = TestApp(FileServeApp('this_does_not_exists.unknown', 0))
         r = fa.get('/', status=403)

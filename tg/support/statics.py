@@ -1,7 +1,6 @@
 import mimetypes
 from datetime import datetime
 from email.utils import mktime_tz, parsedate_tz
-from functools import lru_cache
 from os.path import getmtime, getsize, isfile
 from pathlib import Path
 from time import gmtime, time
@@ -160,7 +159,6 @@ class StaticsMiddleware(object):
         self.app = app
         self.cache_max_age = cache_max_age
         self.doc_root = root_dir
-        self._resolve_path = lru_cache(maxsize=1024)(self._resolve)
 
     def _resolve(self, full_path):
         root = Path(self.doc_root).resolve()
@@ -176,7 +174,7 @@ class StaticsMiddleware(object):
                 environ, start_response
             )
         try:
-            filepath = self._resolve_path(full_path)
+            filepath = self._resolve(full_path)
         except (HTTPNotFound, ValueError):
             return HTTPNotFound("Out of bounds: %s" % full_path)(
                 environ, start_response
