@@ -18,7 +18,9 @@ import pytest
 from webob import Request, Response
 from webtest import TestApp
 
-from tg import expose, request, require
+from tg import expose, request, require, validate
+from tg.support.converters import asint
+from tg.validation import Convert
 from tg.configuration.auth import TGAuthMetadata
 from tg.configuration.utils import TGConfigError
 from tg.controllers import RestController, TGController, WSGIAppController
@@ -231,6 +233,32 @@ class RootController(TGController):
 
         return 'OK'
 
+class CountingNotAnonymous(not_anonymous):
+    """not_anonymous predicate that counts check_authorization calls."""
+
+    calls = 0
+
+    def check_authorization(self, environ):
+        self.calls += 1
+        return super(CountingNotAnonymous, self).check_authorization(environ)
+
+
+class ValidationProtectedController(TGController):
+    """Mock controller combining @require with @validate(error_handler=...)."""
+
+    counting_predicate = CountingNotAnonymous()
+
+    def error_handler(self, *args, **kw):
+        return 'error handler ran'
+
+    @expose()
+    @validate({'num': Convert(asint, msg="Please enter an integer value")},
+              error_handler=error_handler)
+    @require(counting_predicate)
+    def protected(self, num):
+        return 'protected action ran'
+
+
 class ControllerWithAllowOnlyAttributeAndAuthzDenialHandler(TGController):
     """Mock TG2 protected controller using the .allow_only attribute"""
 
@@ -406,6 +434,25 @@ class TestRequire(BaseIntegrationTests):
 
         resp = self.app.get('/passthrough_explicit', status=403)
         assert 'Access was denied to this resource' in resp, resp
+
+
+class TestRequireWithValidation(BaseIntegrationTests):
+    """@require must run before validation, so a denied request never
+    reaches the validation error handler."""
+
+    controller = ValidationProtectedController
+
+    def test_anonymous_invalid_input_is_denied(self):
+        resp = self.app.get('/protected?num=notanumber', status=401)
+        assert 'error handler ran' not in resp.text, resp.text
+        assert 'protected action ran' not in resp.text, resp.text
+
+    def test_authorized_valid_input_checks_authorization_once(self):
+        ValidationProtectedController.counting_predicate.calls = 0
+        environ = {'REMOTE_USER': 'someone'}
+        resp = self.app.get('/protected?num=42', extra_environ=environ, status=200)
+        assert resp.text == 'protected action ran', resp.text
+        assert ValidationProtectedController.counting_predicate.calls == 1
 
 
 class TestAllowOnlyDecoratorInSubController(BaseIntegrationTests):
