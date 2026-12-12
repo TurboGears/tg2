@@ -175,7 +175,7 @@ class StaticsMiddleware(object):
             )
         try:
             filepath = self._resolve(full_path)
-        except (HTTPNotFound, ValueError):
+        except (HTTPNotFound, ValueError, OSError, RuntimeError):
             return HTTPNotFound("Out of bounds: %s" % full_path)(
                 environ, start_response
             )

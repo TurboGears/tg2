@@ -85,12 +85,42 @@ class TestStatics(object):
         r'/..\..\..\Windows\win.ini',
         r'/css/..\..\..\inetpub\wwwroot\web.config',
         r'/..\..\app\config\app.ini',
+        '/C:/Windows/win.ini',
+        r'/C:\Windows\win.ini',
+        r'/C:Windows\win.ini',
     ])
     def test_backslash_traversal_windows_semantics(self, monkeypatch, payload):
         monkeypatch.setattr(statics, 'Path', WindowsPath)
         app = TestApp(StaticsMiddleware(FakeApp, './tests'))
         r = app.get(payload, status=404)
         assert 'Out of bounds' in r
+
+    def test_unc_path_neutralized_windows_semantics(self, monkeypatch):
+        monkeypatch.setattr(statics, 'Path', WindowsPath)
+
+        def app(environ, start_response):
+            start_response('200 OK', [('Content-Type', 'text/plain')])
+            return [b'APP']
+
+        wrapped = TestApp(StaticsMiddleware(app, './tests'))
+        # lstrip('/') turns //server/share/x into an in-root relative path,
+        # so it falls through to the app instead of escaping the root
+        r = wrapped.get('//server/share/x')
+        assert r.text == 'APP'
+
+    def test_symlink_loop_no_500(self, tmp_path):
+        def app(environ, start_response):
+            start_response('200 OK', [('Content-Type', 'text/plain')])
+            return [b'APP']
+
+        root = tmp_path / 'static'
+        root.mkdir()
+        (root / 'loop').symlink_to('loop')
+        wrapped = TestApp(StaticsMiddleware(app, str(root)))
+        # Python <= 3.12: resolve() raises RuntimeError -> 404
+        # Python >= 3.13: resolve() returns the in-root loop path -> app
+        r = wrapped.get('/loop', status=[200, 404])
+        assert r.status_int in (200, 404)
 
     def test_nested_path_served(self, tmp_path):
         css = tmp_path / 'sub' / 'dir' / 'file.css'
