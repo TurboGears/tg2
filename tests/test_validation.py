@@ -670,6 +670,24 @@ class TestChainValidation(TestWSGIController):
         assert res.json == json.loads('{"errors":{"val":"Invalid"},"values":{"val":"0"}}')
 
 
+class DictErrorHandlerController(TGController):
+    def dict_error_handler(self, **kw):
+        return {"ERROR_HANDLER_REACHED": True}
+
+    @expose()
+    @validate({"uid": IntValidator}, error_handler=dict_error_handler)
+    def protected(self, uid):
+        return {"ok": uid}
+
+
+class TestDictErrorHandlerWithoutEngine:
+    def test_unexposed_dict_error_handler_does_not_crash(self):
+        app = make_app(DictErrorHandlerController)
+        resp = app.post("/protected", {"uid": "not-an-int"})
+        assert resp.status_int == 200
+        assert "ERROR_HANDLER_REACHED" in resp.text
+
+
 class TestValidationConfiguration:
     def create_app(self, root_controller, options=None):
         cfg = FullStackApplicationConfigurator()

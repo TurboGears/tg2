@@ -268,7 +268,7 @@ class Decoration(object):
                 ]
             except (AttributeError, KeyError):
                 (engine, template, exclude_names, render_params) = self.engines.get(
-                    content_type, (None,) * 4
+                    content_type, (None, None, (), {})
                 )
 
         return content_type, engine, template, exclude_names, render_params
