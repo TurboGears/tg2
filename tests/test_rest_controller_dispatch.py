@@ -479,6 +479,10 @@ class TestRestController(TestWSGIController):
         r = self.app.get('/rest?_method=DELETE')
         assert 'rest get' in r, r
 
+    def test_get_with_post_override_is_ignored(self):
+        r = self.app.get('/rest?_method=POST')
+        assert 'rest get' in r, r
+
     def test_delete(self):
         r = self.app.delete('/rest/')
         assert 'rest delete' in r, r
