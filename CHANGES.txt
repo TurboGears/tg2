@@ -1,5 +1,9 @@
 = Change Log =
 
+== 2.5.2 (unreleased) ==
+
+* Drop the legacy ``?_method`` HTTP verb override from RestController docs and tests; real PUT/DELETE verbs are used directly and the override is no longer honoured (#167)
+
 == 2.5.1 (**Oct 12, 2026**) ==
 
 * Improve repr of predicates and validators

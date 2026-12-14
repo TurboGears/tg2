@@ -75,12 +75,12 @@ class TestRequestParameterEquivalence(object):
         assert resp.json_body == {'page': 3}
 
     @pytest.mark.parametrize('source', ['query', 'multipart', 'json'])
-    def test_rest_method_override_uses_equivalent_parameter_sources(
+    def test_rest_method_override_is_ignored_for_equivalent_parameter_sources(
         self, rest_app, source
     ):
         resp = _request_with_method_override(rest_app, source)
 
-        assert resp.json_body == {'action': 'put', 'x': '5'}
+        assert resp.json_body == {'action': 'post', 'x': '5'}
 
     def test_multipart_body_combines_with_query_params_on_collision(self, app):
         resp = app.post(
