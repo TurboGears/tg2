@@ -166,6 +166,15 @@ class BasicTGController(TGController):
     def unexposed_error_handler(self, uid, **kw):
         return 'UID: %s' % uid
 
+    def unexposed_dict_error_handler(self, **kw):
+        return {'ERROR_HANDLER_REACHED': True}
+
+    @expose()
+    @validate({'uid': IntValidator},
+              error_handler=unexposed_dict_error_handler)
+    def validate_unexposed_dict(self, uid):
+        return {'ok': uid}
+
     @expose()
     @validate({'uid': IntValidator,
                'num': IntValidator},
@@ -461,6 +470,11 @@ class TestTGController(TestWSGIController):
         resp = self.app.post('/validate_unexposed', {'uid': 2,
                                                      'num': 'NaN'})
         assert resp.text == 'UID: 2', resp
+
+    def test_validate_unexposed_dict_error_handler(self):
+        resp = self.app.post('/validate_unexposed_dict', {'uid': 'NaN'})
+        assert resp.status_int == 200, resp
+        assert loads(resp.text)['ERROR_HANDLER_REACHED'] is True, resp
 
     def test_validate_function(self):
         resp = self.app.post('/validate_function', {'uid': 2,
