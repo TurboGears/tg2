@@ -835,3 +835,77 @@ def test_enabled_challenger_preserves_forbidden_response():
     response = app.get('/', status=403)
     assert 'access denied' in response.text
     assert 'Location' not in response.headers
+
+
+@pytest.mark.parametrize('challenger', [False, True])
+@pytest.mark.parametrize('first_chunk', [None, b'', b'first'])
+def test_streaming_auth_app_replaces_headers_until_sent(challenger, first_chunk):
+    import sys
+    from repoze.who.interfaces import IChallenger
+    from tg.controllers.util import abort
+    from webob import Request
+
+    def replacement(environ, start_response):
+        start_response('200 OK', [('Content-Type', 'text/plain')])
+        def body():
+            if first_chunk is not None:
+                yield first_chunk
+            try:
+                raise ValueError('recovered')
+            except ValueError:
+                start_response('202 Accepted', [('Content-Type', 'text/plain'),
+                                                ('X-Replaced', 'yes')], sys.exc_info())
+            yield b'recovered'
+        return body()
+
+    @implementer(IIdentifier)
+    class Plugin:
+        def identify(self, environ):
+            environ['repoze.who.application'] = replacement
+
+        def remember(self, environ, identity):
+            return []
+
+        def forget(self, environ, identity):
+            return []
+
+    @implementer(IChallenger)
+    class Challenger:
+        def challenge(self, environ, status, app_headers, forget_headers):
+            return replacement
+
+    class Root(TGController):
+        @expose()
+        def index(self):
+            abort(401)
+
+    options = {'sa_auth.enabled': True, 'sa_auth.cookie_secret': 'secret'}
+    if challenger:
+        options['sa_auth.challengers'] = [('custom', Challenger())]
+    else:
+        options.update({'sa_auth.identifiers': [('custom', Plugin())],
+                        'sa_auth.authenticators': [], 'sa_auth.form_identifies': False})
+    app = make_app(Root, config_options=options)
+    captured = []
+    sent = [False]
+
+    def start_response(status, headers, exc_info=None):
+        if exc_info and sent[0]:
+            raise exc_info[1].with_traceback(exc_info[2])
+        captured[:] = [status, dict(headers)]
+
+    result = app.app(Request.blank('/').environ, start_response)
+    try:
+        iterator = iter(result)
+        if first_chunk is not None:
+            assert next(iterator) == first_chunk
+        if first_chunk:
+            sent[0] = True
+            with pytest.raises(ValueError, match='recovered'):
+                next(iterator)
+        else:
+            assert next(iterator) == b'recovered'
+            assert captured[0] == '202 Accepted'
+            assert captured[1]['X-Replaced'] == 'yes'
+    finally:
+        result.close()

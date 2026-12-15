@@ -126,11 +126,11 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
         def streaming_response(app):
             captured = []
             pending = []
-            response_started = [False]
+            response_start = [None]
 
             def start_response(status, headers, exc_info=None):
-                if exc_info is not None and response_started[0]:
-                    raise exc_info[1].with_traceback(exc_info[2])
+                if exc_info is not None and response_start[0] is not None:
+                    response_start[0](status, headers, exc_info)
                 captured[:] = [status, headers]
                 return pending.append
 
@@ -164,10 +164,15 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
 
             body = stream()
             next(body)
-            response = context.request.ResponseClass(
+            class StreamingResponse(context.request.ResponseClass):
+                def __call__(self, environ, start_response):
+                    response_start[0] = start_response
+                    return super().__call__(environ, start_response)
+
+            response = StreamingResponse(
                 status=captured[0], headerlist=list(captured[1]), app_iter=body
             )
-            return response, response_started
+            return response
 
         if app is downstream:
             context.request.__dict__.pop("args_params", None)
@@ -175,7 +180,7 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
                 self.next_handler(controller, environ, context)
             )
         else:
-            response, response_started = streaming_response(app)
+            response = streaming_response(app)
 
         if api.challenge_decider(environ, response.status, response.headerlist):
             if self.logger:
@@ -192,13 +197,10 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
                     close()
             if app is None:
                 raise NoChallengersFound()
-            response, response_started = streaming_response(app)
-            response_started[0] = True
+            response = streaming_response(app)
             return response
 
         if self.logger:
             self.logger.info("no challenge required")
-        if app is not downstream:
-            response_started[0] = True
         response.headers.extend(api.remember())
         return response
