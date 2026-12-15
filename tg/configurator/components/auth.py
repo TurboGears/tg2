@@ -7,7 +7,6 @@ from ...configuration.utils import TGConfigError
 from ...support.converters import asbool, aslogger
 from ...util.bunch import get_partial_dict
 from ..base import (
-    AppReadyConfigurationAction,
     BeforeConfigConfigurationAction,
     ConfigurationComponent,
 )
@@ -109,10 +108,7 @@ class SimpleAuthenticationConfigurationComponent(ConfigurationComponent):
         }
 
     def get_actions(self):
-        return (
-            BeforeConfigConfigurationAction(self._configure),
-            AppReadyConfigurationAction(self._add_middleware),
-        )
+        return (BeforeConfigConfigurationAction(self._configure),)
 
     def on_bind(self, configurator):
         from ..application import ApplicationConfigurator
@@ -138,7 +134,19 @@ class SimpleAuthenticationConfigurationComponent(ConfigurationComponent):
                 "Make sure that you have an 'sa_auth.cookie_secret' config value."
             )
 
-    def _add_middleware(self, conf, app):
+        from ...appwrappers.auth import AuthenticationApplicationWrapper
+
+        configurator = conf["tg.configurator"]()
+        if (
+            configurator._application_wrappers.get(AuthenticationApplicationWrapper)
+            is None
+        ):
+            configurator.register_application_wrapper(
+                AuthenticationApplicationWrapper, after=True
+            )
+
+    @staticmethod
+    def configure_auth(conf):
         """
         Configure authentication and authorization.
         """
@@ -146,7 +154,7 @@ class SimpleAuthenticationConfigurationComponent(ConfigurationComponent):
         # Depending on the auth backend a new auth_args dictionary
         # can replace this one later on.
         if not conf["sa_auth.enabled"]:
-            return app
+            return None
 
         auth_args = get_partial_dict("sa_auth", conf)
 
@@ -188,9 +196,8 @@ class SimpleAuthenticationConfigurationComponent(ConfigurationComponent):
                         auth_args["authenticators"] = auth_args["authenticators"]
                         auth_args["authenticators"][pos] = authenticator
 
-        from tg.configuration.auth import setup_auth
+        from tg.configuration.auth.setup import _auth_options
 
-        app = setup_auth(
-            app, skip_authentication=conf["skip_authentication"], **auth_args
+        return _auth_options(
+            skip_authentication=conf["skip_authentication"], **auth_args
         )
-        return app
