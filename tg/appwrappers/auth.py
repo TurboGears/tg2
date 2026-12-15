@@ -164,6 +164,7 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
 
             body = stream()
             next(body)
+
             class StreamingResponse(context.request.ResponseClass):
                 def __call__(self, environ, start_response):
                     response_start[0] = start_response
