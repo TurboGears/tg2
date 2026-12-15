@@ -25,9 +25,12 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
             return
         args, skip_authn = options
         if skip_authn:
-            forger = ("auth_forger", _AuthenticationForgerPlugin(
-                fake_user_key=args.get("remote_user_key", "REMOTE_USER")
-            ))
+            forger = (
+                "auth_forger",
+                _AuthenticationForgerPlugin(
+                    fake_user_key=args.get("remote_user_key", "REMOTE_USER")
+                ),
+            )
             args["identifiers"].insert(0, forger)
             args["authenticators"] = [forger]
             args["challengers"] = [forger]
@@ -57,8 +60,10 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
         if args.get("challenge_decider") is None:
             raise ChallengeDeciderRequired()
         self.api_factory = APIFactory(
-            request_classifier=request_classifier, remote_user_key=self.remote_user_key,
-            logger=self.logger, **args
+            request_classifier=request_classifier,
+            remote_user_key=self.remote_user_key,
+            logger=self.logger,
+            **args,
         )
 
     @property
@@ -70,25 +75,28 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
             return self.next_handler(controller, environ, context)
 
         api = self.api_factory(environ)
-        environ['repoze.who.plugins'] = api.name_registry
-        environ['repoze.who.logger'] = self.logger
+        environ["repoze.who.plugins"] = api.name_registry
+        environ["repoze.who.logger"] = self.logger
+
         def downstream(environ, start_response):
             @contextmanager
             def active_environ():
                 original_environ = context.request.environ
                 cache = context.request.__dict__
-                original_args_params = cache.pop('args_params', None)
-                context.request._fast_setattr('environ', environ)
+                original_args_params = cache.pop("args_params", None)
+                context.request._fast_setattr("environ", environ)
                 try:
                     yield
                 finally:
-                    context.request._fast_setattr('environ', original_environ)
-                    cache.pop('args_params', None)
+                    context.request._fast_setattr("environ", original_environ)
+                    cache.pop("args_params", None)
                     if original_args_params is not None:
-                        cache['args_params'] = original_args_params
+                        cache["args_params"] = original_args_params
 
             with active_environ():
-                result = self.next_handler(controller, environ, context)(environ, start_response)
+                result = self.next_handler(controller, environ, context)(
+                    environ, start_response
+                )
                 iterator = iter(result)
 
             def stream():
@@ -109,11 +117,12 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
             next(body)
             return body
 
-        environ['repoze.who.application'] = downstream
+        environ["repoze.who.application"] = downstream
         if self.logger:
-            self.logger.info('authentication started for %s', environ.get('PATH_INFO'))
+            self.logger.info("authentication started for %s", environ.get("PATH_INFO"))
         api.authenticate()
-        app = environ.pop('repoze.who.application')
+        app = environ.pop("repoze.who.application")
+
         def streaming_response(app):
             captured = []
             pending = []
@@ -156,19 +165,21 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
             body = stream()
             next(body)
             response = context.request.ResponseClass(
-                status=captured[0], headerlist=list(captured[1]), app_iter=body)
+                status=captured[0], headerlist=list(captured[1]), app_iter=body
+            )
             return response, response_started
 
         if app is downstream:
-            context.request.__dict__.pop('args_params', None)
+            context.request.__dict__.pop("args_params", None)
             response = context.request.get_response(
-                self.next_handler(controller, environ, context))
+                self.next_handler(controller, environ, context)
+            )
         else:
             response, response_started = streaming_response(app)
 
         if api.challenge_decider(environ, response.status, response.headerlist):
             if self.logger:
-                self.logger.info('challenge required')
+                self.logger.info("challenge required")
             app = api.challenge(response.status, response.headerlist)
             app_iter = response.app_iter
             close = getattr(app_iter, "close", None)
@@ -186,7 +197,7 @@ class AuthenticationApplicationWrapper(ApplicationWrapper):
             return response
 
         if self.logger:
-            self.logger.info('no challenge required')
+            self.logger.info("no challenge required")
         if app is not downstream:
             response_started[0] = True
         response.headers.extend(api.remember())

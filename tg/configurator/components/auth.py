@@ -108,9 +108,7 @@ class SimpleAuthenticationConfigurationComponent(ConfigurationComponent):
         }
 
     def get_actions(self):
-        return (
-            BeforeConfigConfigurationAction(self._configure),
-        )
+        return (BeforeConfigConfigurationAction(self._configure),)
 
     def on_bind(self, configurator):
         from ..application import ApplicationConfigurator
@@ -139,8 +137,13 @@ class SimpleAuthenticationConfigurationComponent(ConfigurationComponent):
         from ...appwrappers.auth import AuthenticationApplicationWrapper
 
         configurator = conf["tg.configurator"]()
-        if configurator._application_wrappers.get(AuthenticationApplicationWrapper) is None:
-            configurator.register_application_wrapper(AuthenticationApplicationWrapper, after=True)
+        if (
+            configurator._application_wrappers.get(AuthenticationApplicationWrapper)
+            is None
+        ):
+            configurator.register_application_wrapper(
+                AuthenticationApplicationWrapper, after=True
+            )
 
     @staticmethod
     def configure_auth(conf):
@@ -195,4 +198,6 @@ class SimpleAuthenticationConfigurationComponent(ConfigurationComponent):
 
         from tg.configuration.auth.setup import _auth_options
 
-        return _auth_options(skip_authentication=conf["skip_authentication"], **auth_args)
+        return _auth_options(
+            skip_authentication=conf["skip_authentication"], **auth_args
+        )

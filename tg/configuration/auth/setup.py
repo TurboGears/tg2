@@ -143,9 +143,17 @@ def setup_auth(
 ):
     """Return repoze.who authentication middleware for the application."""
     who_args, skip_authn = _auth_options(
-        form_plugin, form_identifies, cookie_secret, cookie_name, login_url,
-        login_handler, post_login_url, logout_handler, post_logout_url,
-        login_counter_name, **who_args
+        form_plugin,
+        form_identifies,
+        cookie_secret,
+        cookie_name,
+        login_url,
+        login_handler,
+        post_login_url,
+        logout_handler,
+        post_logout_url,
+        login_counter_name,
+        **who_args,
     )
     if skip_authn:
         return _AuthenticationForgerMiddleware(app, **who_args)
