@@ -1,17 +1,17 @@
 import logging
 from contextlib import contextmanager
 
-from webob.response import iter_close
-
 from repoze.who.api import APIFactory
 from repoze.who.middleware import (
-    ChallengeDeciderRequired, ExactlyOneOfRequestClassifierAndClassifier,
+    ChallengeDeciderRequired,
+    ExactlyOneOfRequestClassifierAndClassifier,
     NoChallengersFound,
 )
-from ..configuration.auth.setup import _AuthenticationForgerPlugin
+from webob.response import iter_close
 
-from .base import ApplicationWrapper
+from ..configuration.auth.setup import _AuthenticationForgerPlugin
 from ..configurator.components.auth import SimpleAuthenticationConfigurationComponent
+from .base import ApplicationWrapper
 
 
 class AuthenticationApplicationWrapper(ApplicationWrapper):
