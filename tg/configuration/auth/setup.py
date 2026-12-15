@@ -141,14 +141,30 @@ def setup_auth(
     login_counter_name=None,
     **who_args,
 ):
-    """
-    Sets :mod:`repoze.who` up with the provided authenticators and
-    options to create FriendlyFormPlugin/FastFormPlugin.
+    """Return repoze.who authentication middleware for the application."""
+    who_args, skip_authn = _auth_options(
+        form_plugin, form_identifies, cookie_secret, cookie_name, login_url,
+        login_handler, post_login_url, logout_handler, post_logout_url,
+        login_counter_name, **who_args
+    )
+    if skip_authn:
+        return _AuthenticationForgerMiddleware(app, **who_args)
+    return PluggableAuthenticationMiddleware(app, **who_args)
 
-    It returns a middleware that provides identification,
-    authentication and authorization in a way that is compatible
-    with repoze.who and repoze.what.
-    """
+
+def _auth_options(
+    form_plugin=None,
+    form_identifies=True,
+    cookie_secret="secret",
+    cookie_name="authtkt",
+    login_url="/login",
+    login_handler="/login_handler",
+    post_login_url=None,
+    logout_handler="/logout_handler",
+    post_logout_url=None,
+    login_counter_name=None,
+    **who_args,
+):
     if "charset" in who_args:  # pragma: no cover
         log.warning("charset argument in authentication setup is ignored")
         who_args.pop("charset")
@@ -228,8 +244,5 @@ def setup_auth(
     if "challenge_decider" not in who_args:
         who_args["challenge_decider"] = turbogears_challenge_decider
 
-    skip_authn = who_args.pop("skip_authentication", False)
-    if asbool(skip_authn):
-        return _AuthenticationForgerMiddleware(app, **who_args)
-    else:
-        return PluggableAuthenticationMiddleware(app, **who_args)
+    skip_authn = asbool(who_args.pop("skip_authentication", False))
+    return who_args, skip_authn

@@ -95,7 +95,11 @@ def make_app(controller_klass, environ=None, with_errors=False, config_options=N
         def _add_middleware(self, conf, app):
             # As setup_auth with skip_authentication sets empty authenticators always
             # we must manually append it after creating the middleware.
-            app.api_factory.authenticators.append(('cookie', cookie))
+            from tg.appwrappers.auth import AuthenticationApplicationWrapper
+            wrapper = app.wrapped_dispatch
+            while not isinstance(wrapper, AuthenticationApplicationWrapper):
+                wrapper = wrapper.next_handler
+            wrapper.api_factory.authenticators.append(('cookie', cookie))
             return app
 
     config_options = config_options or {}
