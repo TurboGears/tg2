@@ -204,6 +204,10 @@ class SubRestController(RestController):
         return "subrest put %s" % nr
 
     @expose()
+    def delete(self, nr):
+        return f"subrest delete {nr}"
+
+    @expose()
     def fxn(self):
         return "subrest fxn"
 
@@ -448,8 +452,12 @@ class TestRestController(TestWSGIController):
         assert 'rest post' in r, r
 
     def test_custom_action_get(self):
-        r = self.app.get('/rest2/archive')
+        r = self.app.get('/rest2/get_archive')
         assert 'got to get archive' in r, r
+
+    def test_custom_action_has_no_implicit_get_alias(self):
+        r = self.app.get('/rest2/archive')
+        assert 'rest get one archive' in r, r
 
     def test_custom_action_post(self):
         r = self.app.post('/rest2/post_archive')
@@ -459,9 +467,8 @@ class TestRestController(TestWSGIController):
         r = self.app.get('/rest/')
         assert 'rest get' in r, r
 
-    def test_put(self):
-        r = self.app.put('/rest/')
-        assert 'rest put' in r, r
+    def test_collection_put_is_not_allowed(self):
+        self.app.put('/rest/', status=405)
 
     def test_put_method_override_is_ignored(self):
         r = self.app.post('/rest?_method=PUT')
@@ -483,9 +490,8 @@ class TestRestController(TestWSGIController):
         r = self.app.get('/rest?_method=POST')
         assert 'rest get' in r, r
 
-    def test_delete(self):
-        r = self.app.delete('/rest/')
-        assert 'rest delete' in r, r
+    def test_collection_delete_is_not_allowed(self):
+        self.app.delete('/rest/', status=405)
 
     def test_delete_method_override_is_ignored(self):
         r = self.app.post('/rest/', params={'_method':'DELETE'})
@@ -500,20 +506,26 @@ class TestRestController(TestWSGIController):
         assert 'rest get one 1' in r, r
 
     def test_get_delete(self):
-        r = self.app.get('/rest2/1/delete')
-        assert 'rest get delete' in r, r
+        r = self.app.get('/rest2/1/get_delete')
+        assert 'rest get delete 1' in r, r
+
+    def test_delete_is_reserved_as_an_action_name(self):
+        self.app.get('/rest/delete', status=405)
+        self.app.get('/rest2/1/delete', status=405)
+        self.app.post('/rest2/1/delete', status=405)
 
     def test_post_delete_params_override_is_ignored(self):
-        r = self.app.post('/rest2/1', params={'_method':'DELETE'})
-        assert "/['rest2', '1']" in r, r
+        self.app.post('/rest2/1/subrest/2', params={'_method': 'DELETE'}, status=405)
 
     def test_post_delete_var_override_is_ignored(self):
         r = self.app.post('/rest3/a/b/c', params={'_method':'DELETE'})
         assert "/['rest3', 'a', 'b', 'c']" in r, r
 
     def test_get_delete_var(self):
-        r = self.app.get('/rest3/a/b/c/delete')
+        r = self.app.get('/rest3/a/get_delete/b/c')
         assert 'rest get delete' in r, r
+        r = self.app.get('/rest3/a/b/c/delete')
+        assert r.text == "Main default page called for url /['rest3', 'a', 'b', 'c', 'delete']"
 
     def test_get_method(self):
         r = self.app.get('/rest/other')
@@ -533,9 +545,8 @@ class TestRestController(TestWSGIController):
         r = self.app.post('/rest2/sub')
         assert 'rest sub index' in r, r
 
-    def test_post_miss(self):
-        r = self.app.post('/rest2/something')
-        assert "/['rest2', 'something']" in r, r
+    def test_member_post_is_not_allowed(self):
+        self.app.post('/rest2/something', status=405)
 
     def test_get_empty(self):
         r = self.app.get('/empty/')
@@ -546,20 +557,17 @@ class TestRestController(TestWSGIController):
         assert "/['empty']" in r, r
 
     def test_put_empty(self):
-        r = self.app.put('/empty/')
-        assert "/['empty']" in r, r
+        self.app.put('/empty/', status=405)
 
     @no_warn
     def test_delete_empty(self):
-        r = self.app.delete('/empty/')
-        assert "/['empty']" in r, r
+        self.app.delete('/empty/', status=405)
 
-    def test_put_miss(self):
+    def test_put_argument_mismatch(self):
         self.app.put('/rest/something', status=400)
 
-    def test_delete_miss(self):
-        r = self.app.delete('/rest/something')
-        assert "/['rest', 'something']" in r, r
+    def test_delete_argument_mismatch_does_not_fall_back(self):
+        self.app.delete('/rest/something', status=404)
 
     def test_get_miss(self):
         r = self.app.get('/rest2/something/else')
@@ -577,12 +585,12 @@ class TestRestController(TestWSGIController):
         r = self.app.get('/rest/1/edit')
         assert 'rest edit' in r, r
 
-    def test_delete_method(self):
-        self.app.delete('/rest/other', status=405)
+    def test_delete_custom_action(self):
+        r = self.app.delete('/rest/other')
+        assert 'rest other' in r, r
 
     def test_sub_with_rest_delete(self):
-        r = self.app.delete('/sub/rest/')
-        assert 'rest delete' in r, r
+        self.app.delete('/sub/rest/', status=405)
 
     def test_put_method(self):
         r = self.app.put('/rest/other')
@@ -619,18 +627,18 @@ class TestRestController(TestWSGIController):
     def test_var_sub_edit_var_method(self):
         r = self.app.get('/rest3/1/3/3/vsubrest/1/edit')
         assert 'subrest edit' in r, r
-        r = self.app.get('/rest3/1/3/vsubrest/1/a/edit')
+        r = self.app.get('/rest3/1/3/vsubrest/1/edit/a')
         assert 'subrest edit' in r, r
         r = self.app.get('/rest3/vsubrest/edit')
         assert 'subrest edit' in r, r
 
-    def test_var_sub_delete_method(self):
-        r = self.app.get('/rest3/1/3/3/subrest/1/delete')
-        assert 'subrest get delete' in r, r
-        r = self.app.get('/rest3/1/3/subrest/1/delete')
-        assert 'subrest get delete' in r, r
-        r = self.app.get('/rest3/subrest/1/delete')
-        assert 'subrest get delete' in r, r
+    def test_var_sub_get_delete_method(self):
+        r = self.app.get('/rest3/1/3/3/subrest/1/get_delete')
+        assert 'subrest get delete 1' in r, r
+        r = self.app.get('/rest3/1/3/subrest/1/get_delete')
+        assert 'subrest get delete 1' in r, r
+        r = self.app.get('/rest3/subrest/1/get_delete')
+        assert 'subrest get delete 1' in r, r
 
     def test_var_sub_new_method(self):
         r = self.app.get('/rest3/1/3/3/subrest/new')
@@ -644,17 +652,16 @@ class TestRestController(TestWSGIController):
         r = self.app.get('/rest3/1/3/3/vsubrest/1')
         assert 'subrest get one' in r, r
         r = self.app.get('/rest3/1/3/vsubrest/1/a')
-        assert 'subrest get one' in r, r
+        assert r.text == "Main default page called for url /['rest3', '1', '3', 'vsubrest', '1', 'a']"
         r = self.app.get('/rest3/vsubrest/')
-        assert 'subrest get one' in r, r
+        assert r.text == "Main default page called for url /['rest3', 'vsubrest']"
 
     def test_var_sub_var_put_method(self):
         r = self.app.put('/rest3/1/3/3/vsubrest/1')
         assert 'subrest put' in r, r
         r = self.app.put('/rest3/1/3/vsubrest/1/asdf')
-        assert 'subrest put' in r, r
-        r = self.app.put('/rest3/vsubrest/')
-        assert 'subrest put' in r, r
+        assert r.text == "Main default page called for url /['rest3', '1', '3', 'vsubrest', '1', 'asdf']"
+        self.app.put('/rest3/vsubrest/', status=405)
 
     def test_var_sub_post_method(self):
         r = self.app.post('/rest3/1/3/3/subrest/')
@@ -664,11 +671,11 @@ class TestRestController(TestWSGIController):
         r = self.app.post('/rest3/subrest/')
         assert 'subrest post' in r, r
 
-    def test_var_sub_post_delete_method(self):
+    def test_var_sub_delete_method(self):
         r = self.app.delete('/rest3/1/3/3/subrest/1')
-        assert 'subrest post delete' in r, r
+        assert r.text == 'subrest delete 1'
         r = self.app.delete('/rest3/1/3/subrest/1')
-        assert 'subrest post delete' in r, r
+        assert r.text == 'subrest delete 1'
 
     def test_var_sub_put_method(self):
         r = self.app.put('/rest3/1/3/3/subrest/1')
@@ -679,38 +686,34 @@ class TestRestController(TestWSGIController):
         assert 'subrest put' in r, r
 
     def test_var_sub_put_override_is_ignored(self):
-        self.app.post('/rest3/1/3/3/subrest/1?_method=PUT', status=400)
-        self.app.post('/rest3/1/3/subrest/1?_method=put', status=400)
-        self.app.post('/rest3/subrest/1?_method=put', status=400)
+        self.app.post('/rest3/1/3/3/subrest/1?_method=PUT', status=405)
+        self.app.post('/rest3/1/3/subrest/1?_method=put', status=405)
+        self.app.post('/rest3/subrest/1?_method=put', status=405)
 
-    def test_var_sub_var_delete_method(self):
+    def test_var_sub_missing_delete_falls_back_to_default(self):
         r = self.app.delete('/rest3/1/3/3/vsubrest/1')
-        assert 'subrest post delete' in r, r
+        assert r.text == "Main default page called for url /['rest3', '1', '3', '3', 'vsubrest', '1']"
         r = self.app.delete('/rest3/1/3/vsubrest/1')
-        assert 'subrest post delete' in r, r
-        r = self.app.delete('/rest3/vsubrest/')
-        assert 'subrest post delete' in r, r
+        assert r.text == "Main default page called for url /['rest3', '1', '3', 'vsubrest', '1']"
+        self.app.delete('/rest3/vsubrest/', status=405)
 
     def test_var_sub_delete_var_override_is_ignored(self):
-        r = self.app.post('/rest3/1/3/3/vsubrest/1?_method=DELETE')
-        assert "/['rest3', '1', '3', '3', 'vsubrest', '1']" in r, r
-        r = self.app.post('/rest3/1/3/vsubrest/1?_method=delete')
-        assert "/['rest3', '1', '3', 'vsubrest', '1']" in r, r
+        self.app.post('/rest3/1/3/3/vsubrest/1?_method=DELETE', status=405)
+        self.app.post('/rest3/1/3/vsubrest/1?_method=delete', status=405)
         r = self.app.post('/rest3/vsubrest?_method=delete')
         assert "/['rest3', 'vsubrest']" in r, r
 
     def test_var_sub_var_put_override_is_ignored(self):
-        r = self.app.post('/rest3/1/3/3/vsubrest/1?_method=PUT')
-        assert "/['rest3', '1', '3', '3', 'vsubrest', '1']" in r, r
+        self.app.post('/rest3/1/3/3/vsubrest/1?_method=PUT', status=405)
         r = self.app.post('/rest3/1/3/vsubrest/1/a?_method=put')
         assert "/['rest3', '1', '3', 'vsubrest', '1', 'a']" in r, r
         r = self.app.post('/rest3/vsubrest/?_method=put')
         assert "/['rest3', 'vsubrest']" in r, r
 
     def test_var_sub_delete_override_is_ignored(self):
-        self.app.post('/rest3/1/3/3/subrest/1?_method=DELETE', status=400)
-        self.app.post('/rest3/1/3/subrest/1?_method=delete', status=400)
-        self.app.post('/rest3/subrest/1?_method=delete', status=400)
+        self.app.post('/rest3/1/3/3/subrest/1?_method=DELETE', status=405)
+        self.app.post('/rest3/1/3/subrest/1?_method=delete', status=405)
+        self.app.post('/rest3/subrest/1?_method=delete', status=405)
 
     def test_sub_new(self):
         r = self.app.get('/rest2/1/subrest/new')
@@ -729,20 +732,19 @@ class TestRestController(TestWSGIController):
         assert 'subrest put' in r, r
 
     def test_sub_post_opt(self):
-        r = self.app.post('/rest2/1/optsubrest/1')
+        r = self.app.post('/rest2/1/optsubrest/')
         assert 'subrest post' in r, r
+        self.app.post('/rest2/1/optsubrest/1', status=405)
 
     def test_sub_put_opt(self):
         r = self.app.put('/rest2/1/optsubrest/1')
         assert 'subrest put' in r, r
 
     def test_sub_put_opt_override_is_ignored(self):
-        r = self.app.post('/rest2/1/optsubrest/1?_method=PUT')
-        assert 'subrest post' in r, r
+        self.app.post('/rest2/1/optsubrest/1?_method=PUT', status=405)
 
     def test_sub_delete_opt_override_is_ignored(self):
-        r = self.app.post('/rest2/1/optsubrest/1?_method=DELETE')
-        assert 'subrest post' in r, r
+        self.app.post('/rest2/1/optsubrest/1?_method=DELETE', status=405)
 
     def test_put_post_req(self):
         r = self.app.post('/rest2/reqsubrest', params={'something':'required'})
@@ -756,15 +758,16 @@ class TestRestController(TestWSGIController):
         self.app.post('/rest2/reqsubrest', status=400)
 
     def test_sub_delete_override_is_ignored(self):
-        self.app.post('/rest2/1/subrest/2?_method=DELETE', status=400)
+        self.app.post('/rest2/1/subrest/2?_method=DELETE', status=405)
 
     def test_sub_get_delete(self):
-        r = self.app.get('/rest2/1/subrest/2/delete')
-        assert 'subrest get delete' in r, r
+        r = self.app.get('/rest2/1/subrest/2/get_delete')
+        assert 'subrest get delete 2' in r, r
 
-    def test_sub_post_delete(self):
+    def test_sub_delete(self):
+        # The exposed post_delete action is not the member DELETE handler.
         r = self.app.delete('/rest2/1/subrest/2')
-        assert 'subrest post delete' in r, r
+        assert r.text == 'subrest delete 2'
 
     def test_sub_get_fxn(self):
         r = self.app.get('/rest2/1/subrest/fxn')
