@@ -20,43 +20,41 @@ class RestController(DecoratedController, CoreDispatcher, RestDispatcher):
 
     Here is a brief rundown of the methods which are called on dispatch along with an example URL.
 
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | Method          | Description                                                  | Example Method(s) / URL(s)                 |
-    +=================+==============================================================+============================================+
-    | get_one         | Display one record.                                          | GET /movies/1                              |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | get_all         | Display all records in a resource.                           | GET /movies/                               |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | get             | A combo of get_one and get_all.                              | GET /movies/                               |
-    |                 |                                                              +--------------------------------------------+
-    |                 |                                                              | GET /movies/1                              |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | new             | Display a page to prompt the User for resource creation.     | GET /movies/new                            |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | edit            | Display a page to prompt the User for resource modification. |  GET /movies/1/edit                        |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | post            | Create a new record.                                         | POST /movies/                              |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | put             | Update an existing record.                                   | PUT /movies/1                              |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | post_delete     | Delete an existing record.                                   | DELETE /movies/1                           |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | get_delete      | Display a delete Confirmation page.                          | GET /movies/1/delete                       |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
-    | delete          | A combination of post_delete and get_delete.                 | GET /movies/delete                         |
-    |                 |                                                              +--------------------------------------------+
-    |                 |                                                              | DELETE /movies/1                           |
-    |                 |                                                              +--------------------------------------------+
-    |                 |                                                              | DELETE /movies/                            |
-    |                 |                                                              +--------------------------------------------+
-    |                 |                                                              | POST /movies/1/delete                      |
-    |                 |                                                              +--------------------------------------------+
-    |                 |                                                              | POST /movies/delete                        |
-    +-----------------+--------------------------------------------------------------+--------------------------------------------+
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | Method  | Description                                                  | Example Method(s) / URL(s)  |
+    +=========+==============================================================+=============================+
+    | get_all | Display all records in a resource.                           | GET /movies/                |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | get_one | Display one record.                                          | GET /movies/1               |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | get     | A combo of get_one and get_all.                              | GET /movies/, GET /movies/1 |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | new     | Display a page to prompt the User for resource creation.     | GET /movies/new             |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | edit    | Display a page to prompt the User for resource modification. | GET /movies/1/edit          |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | post    | Create a new record.                                         | POST /movies/               |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | put     | Update an existing record.                                   | PUT /movies/1               |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | patch   | Update an existing record.                                   | PATCH /movies/1             |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | delete  | Delete an existing record.                                   | DELETE /movies/1            |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | options | Answer CORS preflight requests, 204 No Content by default.   | OPTIONS /movies/1           |
+    +---------+--------------------------------------------------------------+-----------------------------+
+    | head    | Answer HEAD requests, falling back to get_all or get_one.    | HEAD /movies/               |
+    +---------+--------------------------------------------------------------+-----------------------------+
 
     PUT and DELETE requests are sent directly with their real HTTP verb: modern browsers support them
-    natively and no ?_method override is honoured.  Also note that RestController differs
-    from TGController in that it offers no index, _default, or _lookup.  It is intended primarily for  resource management.
+    natively and no ?_method override is honoured.  Collection URLs (no id segment) allow GET, POST,
+    HEAD and OPTIONS only: PUT, PATCH and DELETE return 405, as does POST on a member URL, and
+    collection GET falls back from get_all to get to index.  The verb names get, head, options, post,
+    put, patch and delete are reserved and never reachable by URL path name (405), except that an
+    OPTIONS request reaches an exposed options() handler first so CORS preflights succeed.  Any other
+    exposed method is a custom action reachable by path name on any verb, with the id as first
+    argument on member-shaped URLs.  Unmatched paths fall back to _lookup and _default handlers when
+    defined, else 404; argument mismatches return 400 on POST, PUT and PATCH, 404 on other verbs.
 
     :References:
 

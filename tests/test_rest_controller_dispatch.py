@@ -431,6 +431,16 @@ class TestRestController(TestWSGIController):
         r = self.app.options('/rest/')
         assert r.status_int == 204 
 
+    def test_options_preflight_custom_action(self):
+        # options() wins over the named action, which would return 200 with its body.
+        r = self.app.options('/rest2/post_archive')
+        assert r.status_int == 204
+
+    def test_options_preflight_reserved_verb_name(self):
+        # options() wins over the reserved-name 405.
+        r = self.app.options('/rest2/1/delete')
+        assert r.status_int == 204
+
     def test_post(self):
         r = self.app.post('/rest/')
         assert 'rest post' in r, r
