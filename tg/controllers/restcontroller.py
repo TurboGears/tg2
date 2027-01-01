@@ -60,8 +60,6 @@ class RestController(DecoratedController, CoreDispatcher, RestDispatcher):
 
       `Controller <../main/Controllers.html>`_  A basic overview on how to write controller methods.
 
-      `CrudRestController <../main/Extensions/Crud/index.html>`_  A way to integrate ToscaWdiget Functionality with RESTful Dispatch.
-
     """
 
     @expose()
